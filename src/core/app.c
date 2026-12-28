@@ -1,0 +1,52 @@
+#include "core/app.h"
+
+/*
+ * Weak references: a hook that no feature defines has the address 0. The
+ * attribute is only on these local declarations, so the definitions in
+ * the features stay ordinary strong symbols.
+ */
+#define WEAK_HOOK(name) extern void name(void) __attribute__((weak))
+
+WEAK_HOOK(u2f_init);
+WEAK_HOOK(fido2_init);
+WEAK_HOOK(otp_init);
+WEAK_HOOK(oath_init);
+WEAK_HOOK(openpgp_init);
+WEAK_HOOK(piv_init);
+
+WEAK_HOOK(u2f_tick);
+WEAK_HOOK(fido2_tick);
+WEAK_HOOK(otp_tick);
+WEAK_HOOK(oath_tick);
+WEAK_HOOK(openpgp_tick);
+WEAK_HOOK(piv_tick);
+
+typedef void (*hook_fn)(void);
+
+static void call_all(const hook_fn *hooks, int count)
+{
+	for (int i = 0; i < count; i++) {
+		if (hooks[i])
+			hooks[i]();
+	}
+}
+
+void app_init_all(void)
+{
+	static const hook_fn hooks[] = {
+		u2f_init, fido2_init, otp_init,
+		oath_init, openpgp_init, piv_init,
+	};
+
+	call_all(hooks, sizeof(hooks) / sizeof(hooks[0]));
+}
+
+void app_tick_all(void)
+{
+	static const hook_fn hooks[] = {
+		u2f_tick, fido2_tick, otp_tick,
+		oath_tick, openpgp_tick, piv_tick,
+	};
+
+	call_all(hooks, sizeof(hooks) / sizeof(hooks[0]));
+}

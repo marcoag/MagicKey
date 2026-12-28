@@ -1,0 +1,114 @@
+#ifndef TRANSPORT_CCID_H
+#define TRANSPORT_CCID_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "usb/usb.h"
+
+/*
+ * CCID: the smart card transport, and the ISO 7816-4 dispatcher that
+ * routes APDUs to the applets.
+ *
+ * STATUS: stub. ccid_task() drops the packets it receives and
+ * ccid_keepalive() does nothing. Finding the linked applets
+ * (ccid_applet_count(), ccid_applet_get(), ccid_applet_find()) works.
+ *
+ * The real transport implements in ccid.c:
+ *  - CCID messages PC_to_RDR_IccPowerOn, IccPowerOff, GetSlotStatus and
+ *    XfrBlock, with short and extended APDU level exchange (as announced
+ *    in dwFeatures of the class descriptor), one slot, card always
+ *    present.
+ *  - The dispatcher: SELECT by AID (INS 0xA4, P1 0x04) picks the applet
+ *    whose AID is a prefix of the requested one; command chaining (CLA
+ *    bit 0x10) and GET RESPONSE (INS 0xC0, status 61xx) are handled
+ *    there, so an applet always sees one complete command and may return
+ *    a response of up to CCID_RESP_MAX bytes regardless of Le.
+ */
+
+/* Largest command data field, also after joining chained commands */
+#define CCID_DATA_MAX 2048
+/* Largest command APDU: 7 header bytes, data, 2 bytes Le */
+#define CCID_APDU_MAX (CCID_DATA_MAX + 9)
+/* Largest response data, without the status word */
+#define CCID_RESP_MAX 2048
+
+#if CCID_APDU_MAX + 10 != USB_CCID_MAX_MESSAGE
+#error "USB_CCID_MAX_MESSAGE in usb/usb.h does not match the CCID buffers"
+#endif
+
+/* Status words */
+#define SW_OK 0x9000
+#define SW_WRONG_LENGTH 0x6700
+#define SW_SECURITY_STATUS 0x6982
+#define SW_CONDITIONS_NOT_SATISFIED 0x6985
+#define SW_WRONG_DATA 0x6a80
+#define SW_FILE_NOT_FOUND 0x6a82
+#define SW_WRONG_P1P2 0x6a86
+#define SW_INS_NOT_SUPPORTED 0x6d00
+#define SW_CLA_NOT_SUPPORTED 0x6e00
+
+/* A complete command APDU */
+typedef struct {
+	uint8_t cla, ins, p1, p2;
+	const uint8_t *data; /* command data, lc bytes */
+	uint16_t lc;
+	uint32_t le; /* expected response length, 0 if absent, max 65536 */
+} apdu_t;
+
+/*
+ * An applet. All functions are called from the main loop.
+ *
+ * select() is called when the applet is selected, before process() sees
+ * the SELECT command itself; deselect() when another applet is selected,
+ * the card is powered off or reset. Both may be NULL.
+ *
+ * process() handles one command of the selected applet, including the
+ * SELECT that selected it (to return the select response). It writes up
+ * to resp_max (CCID_RESP_MAX) bytes of response data to resp, stores the
+ * count in *resp_len and returns the status word. The CLA bits for
+ * chaining are already removed. It may block (ui_confirm() with
+ * ccid_keepalive as idle callback, crypto).
+ */
+typedef struct {
+	const uint8_t *aid;
+	uint8_t aid_len;
+	void (*select)(void);
+	void (*deselect)(void);
+	uint16_t (*process)(const apdu_t *cmd, uint8_t *resp,
+			uint16_t resp_max, uint16_t *resp_len); /* returns SW */
+} applet_t;
+
+/*
+ * The applets. A feature defines its object in its own directory; the
+ * dispatcher refers to them as weak symbols and skips the ones that are
+ * not linked.
+ */
+extern const applet_t applet_oath;
+extern const applet_t applet_openpgp;
+extern const applet_t applet_piv;
+
+void ccid_init(void);
+
+/* Processes received packets. Called on every pass of the main loop. */
+void ccid_task(void);
+
+/*
+ * Asks the host for more time for the command in progress (a time
+ * extension, sent at most once per second). For use as the idle callback
+ * of ui_confirm() and in long computations. Does nothing when no command
+ * is in progress.
+ */
+void ccid_keepalive(void);
+
+/* The linked applets: their number, and the i-th of them (NULL if none). */
+int ccid_applet_count(void);
+const applet_t *ccid_applet_get(int i);
+
+/*
+ * The linked applet whose AID is a prefix of (or equal to) the given one,
+ * or NULL.
+ */
+const applet_t *ccid_applet_find(const uint8_t *aid, uint8_t aid_len);
+
+#endif /* TRANSPORT_CCID_H */
