@@ -2,8 +2,7 @@
 #define BOARD_BUTTON_H
 
 #include <stdbool.h>
-
-#include "CH58x_common.h"
+#include <stdint.h>
 
 /*
  * The two buttons every badge has. Boards with HW_KEY_COUNT == 4 have two
@@ -14,6 +13,24 @@ enum keys {
 	KEY2,
 	KEY_INDEX,
 };
+
+#ifdef HOST_TEST
+
+/*
+ * On the host the pins are functions of the test, and there is no
+ * interrupt to keep out.
+ */
+bool host_key_raw(int key);
+bool host_boot_key_raw(void);
+
+#define isPressed(key) host_key_raw(key)
+#define isBootKeyPressed() host_boot_key_raw()
+#define BTN_IRQ_OFF() ((void)0)
+#define BTN_IRQ_ON() ((void)0)
+
+#else /* HOST_TEST */
+
+#include "CH58x_common.h"
 
 #define KEY2_PIN (GPIO_Pin_22) /* PB */
 #define KEY1_PIN (GPIO_Pin_1) /* PA */
@@ -52,11 +69,18 @@ enum keys {
 				KEY1_IS_DOWN())
 #endif
 
+/* The tick interrupt calls btn_scan(). */
+#define BTN_IRQ_OFF() PFIC_DisableIRQ(TMR0_IRQn)
+#define BTN_IRQ_ON() PFIC_EnableIRQ(TMR0_IRQn)
+
+#endif /* HOST_TEST */
+
 /* Period of btn_scan() in milliseconds. */
 #define BTN_SCAN_MS (20)
 /* A press held this long is a long press. */
 #define BTN_LONGPRESS_MS (500)
 
+/* Sets up the pins and forgets all state. Call before the tick runs. */
 void btn_init(void);
 
 /* Samples and debounces the buttons. Called from the tick interrupt. */

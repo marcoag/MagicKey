@@ -9,6 +9,7 @@
 #include "mock.h"
 
 void mock_usb_reset(void);
+void mock_ui_ext_reset(void);
 
 /* Time */
 
@@ -370,6 +371,7 @@ void mock_reset(void)
 	shown[0] = '\0';
 	is_idle = false;
 	confirming = cancelled = false;
+	mock_ui_ext_reset();
 
 	memset(flash_data, 0xff, sizeof(flash_data));
 	memset(flash_code, 0xff, sizeof(flash_code));

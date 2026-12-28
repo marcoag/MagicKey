@@ -8,6 +8,8 @@
  */
 #include "board/board.h"
 #include "board/button.h"
+#include "board/menu.h"
+#include "board/ui_board.h"
 #include "core/app.h"
 #include "core/store.h"
 #include "core/time.h"
@@ -17,14 +19,19 @@
 #include "transport/kbd.h"
 #include "usb/usb.h"
 
-#define BOOT_TEXT "MAGICKEY"
-#define BOOT_TEXT_MS 4000
-
-/* Long press on the idle screen: OTP slot 1 on KEY1, slot 2 on KEY2. */
+/*
+ * Both buttons held together open the menu (board/menu.c). Otherwise, a
+ * long press on the idle screen: OTP slot 1 on KEY1, slot 2 on KEY2.
+ */
 static void buttons_task(void)
 {
-	bool long1 = btn_take_long(KEY1);
-	bool long2 = btn_take_long(KEY2);
+	bool long1, long2;
+
+	if (menu_task())
+		return;
+
+	long1 = btn_take_long(KEY1);
+	long2 = btn_take_long(KEY2);
 
 	/* Short presses have no function on their own yet */
 	(void)btn_take_down(KEY1);
@@ -42,10 +49,15 @@ static void buttons_task(void)
 
 int main(void)
 {
-	bool booting = true;
-
 	board_init();
-	ui_show(BOOT_TEXT);
+
+	/*
+	 * The boot animation is a screen like any other: ui_tick() plays it
+	 * from the loop below and shows the idle screen after it, so the USB
+	 * device is up and answering while it runs.
+	 */
+	ui_init();
+	ui_boot();
 
 	store_init();
 	usb_init();
@@ -62,10 +74,5 @@ int main(void)
 		buttons_task();
 		clock_tick();
 		ui_tick();
-
-		if (booting && millis() >= BOOT_TEXT_MS) {
-			booting = false;
-			ui_idle();
-		}
 	}
 }

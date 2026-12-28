@@ -16,17 +16,23 @@ static volatile uint8_t events[KEY_INDEX];
 static volatile uint8_t down[KEY_INDEX];
 /* Set by btn_flush(): ignore the button until it is released. */
 static volatile uint8_t muted[KEY_INDEX];
+/* Debounce filter, its output, and the number of scans the button is held */
+static int y[KEY_INDEX], flag[KEY_INDEX], hold[KEY_INDEX];
 
 void btn_init(void)
 {
+#ifndef HOST_TEST
 	GPIOA_ModeCfg(KEY1_PIN, KEY1_PULL_MODE);
 	GPIOB_ModeCfg(KEY2_PIN, GPIO_ModeIN_PU);
+#endif
+	for (int k = 0; k < KEY_INDEX; k++) {
+		events[k] = down[k] = muted[k] = 0;
+		y[k] = flag[k] = hold[k] = 0;
+	}
 }
 
 static int debounce(int key, int is_press)
 {
-	static int y[KEY_INDEX], flag[KEY_INDEX];
-
 	/* RC filter */
 	y[key] -= y[key] >> 2;
 	y[key] += is_press ? 0x3F : 0;
@@ -42,8 +48,6 @@ static int debounce(int key, int is_press)
 
 static void check(int k)
 {
-	static int hold[KEY_INDEX];
-
 	if (debounce(k, isPressed(k))) {
 		down[k] = 1;
 		if (muted[k])
@@ -84,10 +88,10 @@ static bool take(int key, uint8_t ev)
 
 	if (key < 0 || key >= KEY_INDEX)
 		return false;
-	PFIC_DisableIRQ(TMR0_IRQn);
+	BTN_IRQ_OFF();
 	ret = events[key] & ev;
 	events[key] &= ~ev;
-	PFIC_EnableIRQ(TMR0_IRQn);
+	BTN_IRQ_ON();
 	return ret;
 }
 
@@ -108,10 +112,10 @@ bool btn_take_long(int key)
 
 void btn_flush(void)
 {
-	PFIC_DisableIRQ(TMR0_IRQn);
+	BTN_IRQ_OFF();
 	for (int k = 0; k < KEY_INDEX; k++) {
 		events[k] = 0;
 		muted[k] = down[k];
 	}
-	PFIC_EnableIRQ(TMR0_IRQn);
+	BTN_IRQ_ON();
 }

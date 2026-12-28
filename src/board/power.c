@@ -1,7 +1,11 @@
-/* Power off and battery status, from the Badge Magic firmware. */
+/*
+ * Power off, battery status and the way into the boot loader, from the
+ * Badge Magic firmware.
+ */
 #include "CH58x_common.h"
 
 #include "button.h"
+#include "leddrv.h"
 #include "power.h"
 
 void poweroff(void)
@@ -20,6 +24,65 @@ void poweroff(void)
 
 	LowPower_Shutdown(0);
 	for (;;)
+		;
+}
+
+void system_reset(void)
+{
+	SYS_ResetExecute();
+	for (;;)
+		;
+}
+
+int boot_key(void)
+{
+#ifdef SWAP_KEYS
+	return KEY1;
+#else
+	return KEY2;
+#endif
+}
+
+bool boot_key_down(void)
+{
+	return isBootKeyPressed();
+}
+
+void enter_bootloader(void)
+{
+	/* Stop the display refresh and leave no LED lit */
+	PFIC_DisableIRQ(TMR0_IRQn);
+	leds_releaseall();
+
+	/* As reset_jump() of the Badge Magic firmware */
+	asm volatile("j 0x00");
+	for (;;)
+		;
+}
+
+#define STR2(x) #x
+#define STR(x) STR2(x)
+
+const char *board_flags(void)
+{
+	return
+#if defined(HARDWARE_REV1)
+		"REV1"
+#elif defined(HARDWARE_REV3)
+		"REV3"
+#else
+		"REV2"
+#endif
+		" KEYS" STR(HW_KEY_COUNT)
+#ifdef LED_T_PB6
+		" PB6"
+#endif
+#ifdef KEY1_ACTIVE_LOW
+		" K1LOW"
+#endif
+#ifdef SWAP_KEYS
+		" SWAP"
+#endif
 		;
 }
 
