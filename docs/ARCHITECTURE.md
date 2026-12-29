@@ -185,7 +185,7 @@ Interrupts do the minimum:
 
 | Interrupt | Rate | Does |
 |-----------|------|------|
-| TMR0 (`src/board/tick.c`) | 4 kHz | refreshes the display from `fb[]`; every 4th call counts a millisecond; every 20 ms scans and debounces the buttons, and tells the random number generator of an edge (`rng_event()`) |
+| TMR0 (`src/board/tick.c`) | 8 kHz | refreshes the display from `fb[]` (91 times a second); every 8th call counts a millisecond; every 20 ms scans and debounces the buttons, and tells the random number generator of an edge (`rng_event()`) |
 | USB (`src/usb/dev.c`) | per packet | control requests; copies received packets into the queues, and tells the random number generator (`rng_event()`); marks sent packets as done |
 
 No other timer is in use: TMR1 to TMR3 and SysTick are free. The

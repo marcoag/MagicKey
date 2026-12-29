@@ -42,6 +42,13 @@
 #define BRIGHT_IDLE (0)
 #define BRIGHT_ACTIVE (1)
 
+/*
+ * Brightness of the frame being drawn. It is applied together with the
+ * frame: changing it while drawing would light the idle screen at the
+ * wrong level for part of a refresh, which shows as flicker.
+ */
+static int frame_bright = BRIGHT_ACTIVE;
+
 #define BAR_ROW (LED_ROWS - 1)
 #define TEXT_Y_MID ((LED_ROWS - FB_CHAR_H) / 2)
 #define TEXT_Y_BAR (1) /* text above a bar on the bottom row */
@@ -155,7 +162,7 @@ static void draw_idle(uint32_t elapsed)
 			LED_ROWS - glyph_key.h);
 	fb_draw_xbm(&glyph_key, x, y);
 	if (!busy)
-		fb_set_brightness(BRIGHT_IDLE);
+		frame_bright = BRIGHT_IDLE;
 }
 
 static bool is_code(const char *s)
@@ -247,7 +254,7 @@ static void render(void)
 
 	render_ms = now;
 	fb_clear();
-	fb_set_brightness(BRIGHT_ACTIVE);
+	frame_bright = BRIGHT_ACTIVE;
 
 	switch (screen) {
 	case SCR_NONE:
@@ -281,6 +288,7 @@ static void render(void)
 		fb_rect(bounce((now - busy_start_ms) / BUSY_STEP_MS,
 				LED_COLS - BUSY_W), BAR_ROW, BUSY_W, 1, FB_SET);
 	}
+	fb_set_brightness(frame_bright);
 	fb_flush();
 }
 

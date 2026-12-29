@@ -8,8 +8,12 @@
 
 #define BRIGHTNESS_LEVELS (4)
 
-/* Calls per second that led_scan_step() expects. */
-#define LED_SCAN_HZ (4000)
+/*
+ * Calls per second that led_scan_step() expects. A full refresh takes
+ * LED_COLS / 2 * 4 = 88 of them: 8000 gives 91 refreshes per second. 4000
+ * (45 per second) is close enough to what the eye resolves to flicker.
+ */
+#define LED_SCAN_HZ (8000)
 
 void led_init(void);
 void leds_releaseall(void);

@@ -54,7 +54,7 @@ places call it, both in interrupt context:
   the 32 kHz oscillator;
 - the USB interrupt (`src/usb/dev.c`), for every packet it queues on the
   FIDO and CCID endpoints, with the count of the display timer, which
-  runs at 60 MHz and starts over 4000 times a second.
+  runs at 60 MHz and starts over 8000 times a second.
 
 Each call rotates one of four 32-bit words and XORs the value and
 `millis()` into it; the next `rng_bytes()` feeds the 16 bytes to the
@@ -73,7 +73,7 @@ Why these, and what speaks against them:
   noise of the amplifier and the converter. Unknown: how many counts of
   noise there really are. If it is under a count, the samples repeat and
   the tests fail (that is what they are for). If there is interference
-  with a pattern (the display is multiplexed at 4 kHz next to it, USB is
+  with a pattern (the display is multiplexed at 8 kHz next to it, USB is
   active), the samples can vary without being unpredictable, and the tests
   will not notice.
 - **32 kHz capture.** The RC oscillator and the crystal-driven system
