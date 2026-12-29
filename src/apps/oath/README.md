@@ -1,15 +1,22 @@
 # OATH (TOTP and HOTP) applet
 
-Not yet implemented.
+Defines the applet `applet_oath` for the CCID dispatcher: stores up to 32
+OATH credentials, computes TOTP and HOTP codes for a host, shows TOTP
+codes on the display and, once a host has set the clock, shows them
+without a host.
 
-Defines the applet `applet_oath` for the CCID dispatcher: stores OATH credentials and computes TOTP and HOTP codes.
+See [docs/oath.md](../../../docs/oath.md) for the protocol, the
+extensions, the limits and how to test.
 
-Everything of this feature lives in this directory: every `.c` file here is
-compiled for the firmware and for the host tests without any change to the
-Makefile. Optional hooks: `oath_init()` (called once at boot) and
-`oath_tick()` (called on every pass of the main loop). Records in the
-store use the owner `STORE_OWNER_OATH`. Tests go to
-`tests/host/test_oath*.c`.
+| File | |
+|------|-|
+| `oath.c` | the applet: commands, data objects, responses in parts |
+| `oath_cred.c` | credentials and settings in the store, HMAC, codes |
+| `oath_show.c` | codes on the display, `oath_tick()`, `oath_show_next()` |
+| `oath.h` | what the feature exports |
+| `oath_int.h` | shared by the three files |
 
-See [docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md) for the interfaces
-and the rules.
+Store records: `STORE_ID(STORE_OWNER_OATH, 0)` for the settings, 1 to 32
+for the credentials. Static RAM: 118 bytes. Tests:
+`tests/host/test_oath.c`, `tests/host/test_oath_show.c`. A script for a
+real badge: `tools/oath/oath_demo.py`.
