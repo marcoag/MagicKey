@@ -68,4 +68,25 @@ uint32_t mock_flash_erase_count(flash_area_t area, uint32_t block);
 /* Makes the next n flash_write()/flash_erase() calls fail, then recovers. */
 void mock_flash_fail_next(int n);
 
+/*
+ * Power cuts. After mock_flash_cut_after(n, tear), n more writes and
+ * erases work; the next one is interrupted (how far it got depends on
+ * tear) and from then on the flash refuses writes and erases, as if the
+ * power were off, until mock_flash_power_on(). The test then "reboots"
+ * with store_init(). mock_flash_ops() counts the writes and erases done.
+ */
+void mock_flash_cut_after(uint32_t ops, unsigned tear);
+bool mock_flash_is_off(void);
+void mock_flash_power_on(void);
+uint32_t mock_flash_ops(void);
+
+/* Keeps a copy of the flash content, and puts it back (with power on). */
+void mock_flash_save(void);
+void mock_flash_restore(void);
+
+/* Looks for a byte sequence anywhere in the raw flash. */
+bool mock_flash_contains(const void *pattern, size_t len);
+/* The raw content of an area, to damage it on purpose. */
+uint8_t *mock_flash_raw(flash_area_t area);
+
 #endif /* MOCK_H */

@@ -162,9 +162,15 @@ void ui_tick(void)
 
 static uint8_t flash_data[FLASH_AREA_DATA_SIZE];
 static uint8_t flash_code[FLASH_AREA_CODE_SIZE];
+static uint8_t snap_data[FLASH_AREA_DATA_SIZE];
+static uint8_t snap_code[FLASH_AREA_CODE_SIZE];
 static uint32_t erase_counts[FLASH_AREA_COUNT]
 	[FLASH_AREA_CODE_SIZE / FLASH_BLOCK_SIZE];
 static int flash_failures;
+static uint32_t flash_ops;
+static bool flash_off;
+static long flash_cut_in = -1;
+static unsigned flash_tear;
 
 static uint8_t *flash_mem(flash_area_t area)
 {
@@ -190,11 +196,32 @@ static int flash_in_range(flash_area_t area, uint32_t off, size_t len)
 	return off <= size && len <= size - off;
 }
 
+/* Does this write or erase happen at all, in part (returns 1), or fully? */
+static int flash_op(void)
+{
+	if (flash_off)
+		return -1;
+	if (flash_failures > 0) {
+		flash_failures--;
+		return -1;
+	}
+	flash_ops++;
+	if (flash_cut_in == 0) {
+		flash_cut_in = -1;
+		flash_off = true;
+		return 1;
+	}
+	if (flash_cut_in > 0)
+		flash_cut_in--;
+	return 0;
+}
+
 int flash_read(flash_area_t area, uint32_t off, void *buf, size_t len)
 {
 	if (!flash_in_range(area, off, len))
 		return -1;
-	memcpy(buf, flash_mem(area) + off, len);
+	if (len)
+		memcpy(buf, flash_mem(area) + off, len);
 	return 0;
 }
 
@@ -202,16 +229,28 @@ int flash_write(flash_area_t area, uint32_t off, const void *buf, size_t len)
 {
 	const uint8_t *src = buf;
 	uint8_t *dst;
+	int op;
 
 	if (!flash_in_range(area, off, len))
 		return -1;
 	if ((off | len) % FLASH_WRITE_ALIGN)
 		return -1;
-	if (flash_failures > 0) {
-		flash_failures--;
+	if (len == 0)
+		return 0;
+	op = flash_op();
+	if (op < 0)
+		return -1;
+	dst = flash_mem(area) + off;
+	if (op > 0) {
+		/* Power fails: some bytes are written, one of them in part */
+		size_t whole = flash_tear % (len + 1);
+
+		for (size_t i = 0; i < whole; i++)
+			dst[i] &= src[i];
+		if (whole < len)
+			dst[whole] &= src[whole] | (uint8_t)(0x5a << (flash_tear & 3));
 		return -1;
 	}
-	dst = flash_mem(area) + off;
 	for (size_t i = 0; i < len; i++)
 		dst[i] &= src[i];
 	return 0;
@@ -219,15 +258,33 @@ int flash_write(flash_area_t area, uint32_t off, const void *buf, size_t len)
 
 int flash_erase(flash_area_t area, uint32_t off, size_t len)
 {
+	uint8_t *dst;
+	int op;
+
 	if (!flash_in_range(area, off, len))
 		return -1;
 	if ((off | len) % FLASH_BLOCK_SIZE)
 		return -1;
-	if (flash_failures > 0) {
-		flash_failures--;
+	if (len == 0)
+		return 0;
+	op = flash_op();
+	if (op < 0)
+		return -1;
+	dst = flash_mem(area) + off;
+	if (op > 0) {
+		/* Power fails: nothing, a part, or bits here and there erased */
+		switch (flash_tear % 3) {
+		case 1:
+			memset(dst, 0xff, len / 2 + flash_tear % (len / 2));
+			break;
+		case 2:
+			for (size_t i = 0; i < len; i++)
+				dst[i] |= (uint8_t)(0x35 * (i + flash_tear) >> 3);
+			break;
+		}
 		return -1;
 	}
-	memset(flash_mem(area) + off, 0xff, len);
+	memset(dst, 0xff, len);
 	for (size_t b = off / FLASH_BLOCK_SIZE;
 			b < (off + len) / FLASH_BLOCK_SIZE; b++)
 		erase_counts[area][b]++;
@@ -245,6 +302,59 @@ uint32_t mock_flash_erase_count(flash_area_t area, uint32_t block)
 void mock_flash_fail_next(int n)
 {
 	flash_failures = n;
+}
+
+uint32_t mock_flash_ops(void)
+{
+	return flash_ops;
+}
+
+void mock_flash_cut_after(uint32_t ops, unsigned tear)
+{
+	flash_cut_in = (long)ops;
+	flash_tear = tear;
+}
+
+bool mock_flash_is_off(void)
+{
+	return flash_off;
+}
+
+void mock_flash_power_on(void)
+{
+	flash_off = false;
+	flash_cut_in = -1;
+}
+
+void mock_flash_save(void)
+{
+	memcpy(snap_data, flash_data, sizeof(snap_data));
+	memcpy(snap_code, flash_code, sizeof(snap_code));
+}
+
+void mock_flash_restore(void)
+{
+	memcpy(flash_data, snap_data, sizeof(flash_data));
+	memcpy(flash_code, snap_code, sizeof(flash_code));
+	mock_flash_power_on();
+}
+
+bool mock_flash_contains(const void *pattern, size_t len)
+{
+	for (int area = 0; area < FLASH_AREA_COUNT; area++) {
+		const uint8_t *mem = flash_mem(area);
+		size_t size = flash_area_size(area);
+
+		for (size_t i = 0; len && i + len <= size; i++)
+			if (memcmp(mem + i, pattern, len) == 0)
+				return true;
+	}
+	return false;
+}
+
+uint8_t *mock_flash_raw(flash_area_t area)
+{
+	return flash_mem(area);
 }
 
 /* Reset */
@@ -265,6 +375,9 @@ void mock_reset(void)
 	memset(flash_code, 0xff, sizeof(flash_code));
 	memset(erase_counts, 0, sizeof(erase_counts));
 	flash_failures = 0;
+	flash_ops = 0;
+	flash_off = false;
+	flash_cut_in = -1;
 
 	mock_usb_reset();
 	store_init();

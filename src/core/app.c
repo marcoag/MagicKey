@@ -14,6 +14,9 @@ WEAK_HOOK(oath_init);
 WEAK_HOOK(openpgp_init);
 WEAK_HOOK(piv_init);
 
+/* The random number generator of the badge; absent in host tests */
+WEAK_HOOK(rng_init);
+
 WEAK_HOOK(u2f_tick);
 WEAK_HOOK(fido2_tick);
 WEAK_HOOK(otp_tick);
@@ -38,6 +41,9 @@ void app_init_all(void)
 		oath_init, openpgp_init, piv_init,
 	};
 
+	/* Before the features: they may want random numbers right away */
+	if (rng_init)
+		rng_init();
 	call_all(hooks, sizeof(hooks) / sizeof(hooks[0]));
 }
 

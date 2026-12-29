@@ -29,7 +29,8 @@ void piv_tick(void);
 
 /*
  * Calls the init or tick hooks that are linked, in the order above. The
- * main loop does this; host tests may call them too.
+ * main loop does this; host tests may call them too. On the badge,
+ * app_init_all() first seeds the random number generator (rng_init()).
  */
 void app_init_all(void);
 void app_tick_all(void);
