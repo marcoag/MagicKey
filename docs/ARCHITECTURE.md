@@ -68,7 +68,7 @@ src/transport/           protocols on top of the USB interfaces (portable)
     kbd.c/h              typing on the keyboard interface
 src/apps/                the features, one directory each (portable)
     u2f/                 FIDO U2F                             docs/u2f.md
-    fido2/               FIDO2 (being written)
+    fido2/               FIDO2 (docs/fido2.md)
     otp/                 typed one-time and static passwords  docs/otp.md
     oath/                TOTP and HOTP, codes on the display docs/oath.md
     openpgp/             OpenPGP card                     docs/openpgp.md
@@ -969,7 +969,7 @@ What is a stand-in, or undecided:
 
 | Part | State | To do |
 |------|-------|-------|
-| `src/apps/fido2` | being written | the FIDO2 feature |
+| `src/apps/fido2` | written, host-tested | the FIDO2 feature, see `docs/fido2.md` |
 | USB product ID | the pid.codes test ID | request a PID before any build is distributed |
 | serial number string | firmware version, same on every badge | a per-device value |
 | entropy of the noise sources | assumed, not measured (`docs/RNG.md`) | measure on badges, adjust the health tests |

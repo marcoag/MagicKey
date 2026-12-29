@@ -26,7 +26,7 @@ because it implements the same published protocols.
 | Feature | What it is | Host interface | Details |
 |---------|------------|----------------|---------|
 | FIDO U2F | second factor for web sites, `ecdsa-sk` keys of OpenSSH | FIDO HID | [docs/u2f.md](docs/u2f.md) |
-| FIDO2 | passkeys and PIN (CTAP2) | FIDO HID | in progress, not in this tree yet |
+| FIDO2 | passkeys and PIN (CTAP 2.1), up to 24 stored on the badge, `hmac-secret` | FIDO HID | [docs/fido2.md](docs/fido2.md) |
 | Typed passwords | two slots: HOTP, a static password, a counter-based OTP, or HMAC-SHA1 challenge-response | keyboard, and a small applet for programming | [docs/otp.md](docs/otp.md) |
 | OATH | up to 32 TOTP and HOTP credentials for authenticator programs; codes also on the display | smart card (CCID) | [docs/oath.md](docs/oath.md) |
 | OpenPGP card | signature, decryption and authentication key (RSA 2048, P-256; X25519 for decryption) for GnuPG | smart card (CCID) | [docs/openpgp.md](docs/openpgp.md) |
@@ -192,7 +192,7 @@ device.
 | CCID transport and APDU dispatcher | written and host-tested, not yet run on hardware |
 | Keyboard typing | written and host-tested, not yet run on hardware |
 | FIDO U2F | written and host-tested, not yet run on hardware |
-| FIDO2 | in progress |
+| FIDO2 | written and host-tested, not yet run on hardware |
 | Typed passwords (OTP) | written and host-tested, not yet run on hardware |
 | OATH | written and host-tested, not yet run on hardware |
 | OpenPGP card | written and host-tested, not yet run on hardware |
