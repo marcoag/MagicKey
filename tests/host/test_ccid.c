@@ -29,6 +29,9 @@ enum mode {
 	MODE_CONFIRM, /* asks the user first */
 	MODE_ABORTED, /* the same, and the host aborts meanwhile */
 	MODE_WORK, /* computes for 2.5 s, keep-alive every 100 ms */
+	MODE_EXTEND, /* asks for extend_mult waiting times at once */
+	MODE_EXTEND_MIXED, /* keep-alive and ccid_extend() in turn */
+	MODE_EXTEND_BUSY, /* ccid_extend() while the host does not fetch */
 	MODE_TOO_MUCH, /* claims more response data than fits */
 };
 
@@ -37,6 +40,7 @@ struct fake {
 	apdu_t cmd;
 	uint8_t data[CCID_DATA_MAX];
 	uint16_t resp_max;
+	const uint8_t *resp; /* the response buffer of the dispatcher */
 };
 
 static struct fake oath, openpgp, piv;
@@ -44,6 +48,7 @@ static enum mode mode;
 static uint16_t reply_len;
 static uint16_t reply_sw;
 static ui_answer_t confirm_answer;
+static uint8_t extend_mult;
 static uint8_t pattern[CCID_DATA_MAX + 64];
 
 static uint8_t reply_byte(uint32_t i)
@@ -57,6 +62,7 @@ static uint16_t fake_process(struct fake *f, const apdu_t *cmd, uint8_t *resp,
 	f->calls++;
 	f->cmd = *cmd;
 	f->resp_max = resp_max;
+	f->resp = resp;
 	if (cmd->lc <= sizeof(f->data))
 		memcpy(f->data, cmd->data, cmd->lc);
 
@@ -72,6 +78,24 @@ static uint16_t fake_process(struct fake *f, const apdu_t *cmd, uint8_t *resp,
 			mock_time_advance(100);
 			ccid_keepalive();
 		}
+		break;
+	case MODE_EXTEND:
+		ccid_extend(extend_mult);
+		break;
+	case MODE_EXTEND_MIXED:
+		mock_time_advance(1000);
+		ccid_keepalive(); /* due: sent */
+		mock_time_advance(10);
+		ccid_extend(3); /* sent although not due */
+		mock_time_advance(990);
+		ccid_keepalive(); /* not due: the second started anew */
+		mock_time_advance(10);
+		ccid_keepalive(); /* due */
+		break;
+	case MODE_EXTEND_BUSY:
+		mock_usb_set_tx_busy(true);
+		ccid_extend(2);
+		mock_usb_set_tx_busy(false);
 		break;
 	case MODE_TOO_MUCH:
 		*resp_len = resp_max + 1;
@@ -346,6 +370,10 @@ TEST(power_on_returns_the_atr)
 	for (int i = 1; i < CCID_ATR_SIZE; i++)
 		x ^= ccid_atr[i];
 	CHECK_EQ(x, 0);
+	/* IFSC 254; BWI 7, a block waiting time of 11.4 s, and CWI 5 */
+	CHECK_EQ(ccid_atr[4], 0xfe);
+	CHECK_EQ(ccid_atr[5], 0x75);
+	CHECK_EQ(ccid_atr[CCID_ATR_SIZE - 1], 0xbe);
 	/* Historical bytes: chaining and extended length are announced */
 	CHECK_EQ(ccid_atr[9], 0x73);
 	CHECK_EQ(ccid_atr[12] & 0xc0, 0xc0);
@@ -447,7 +475,7 @@ TEST(unsupported_messages)
 
 TEST(parameters)
 {
-	static const uint8_t t1[7] = { 0x11, 0x10, 0x00, 0x55, 0x00, 0xfe, 0x00 };
+	static const uint8_t t1[7] = { 0x11, 0x10, 0x00, 0x75, 0x00, 0xfe, 0x00 };
 	static const uint8_t other[7] = { 0x96, 0x10, 0x00, 0x4d, 0x00, 0x20, 0x00 };
 	static const uint8_t t0[5] = { 0x11, 0x00, 0x00, 0x0a, 0x00 };
 	uint8_t seq;
@@ -1351,6 +1379,182 @@ TEST(applet_that_returns_too_much)
 	CHECK_EQ(resp_len, 0);
 }
 
+/* What is left in the buffers */
+
+static bool all_zero(const uint8_t *p, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (p[i])
+			return false;
+	}
+	return true;
+}
+
+/*
+ * The buffers of the dispatcher, found through what an applet was handed
+ * for a short command without chaining: the message with its 10 bytes of
+ * header and 5 of the APDU before the data, and the response buffer.
+ */
+static const uint8_t *msg_start, *resp_start;
+
+static void find_buffers(void)
+{
+	static const uint8_t cmd[] = { 0x00, 0x20, 0x00, 0x81, 0x01, 0x31 };
+
+	CHECK_EQ(apdu(cmd, sizeof(cmd)), SW_OK);
+	msg_start = oath.cmd.data - 5 - HEADER;
+	resp_start = oath.resp;
+}
+
+TEST(command_is_wiped_after_the_applet_returned)
+{
+	static const uint8_t pin[] = {
+		0x00, 0x20, 0x00, 0x81, 0x08,
+		'8', '6', '4', '2', '9', '7', '5', '3',
+	};
+	static uint8_t ext[7 + CCID_DATA_MAX + 2] = { 0x00, 0xdb, 0x3f, 0xff, 0 };
+
+	setup_selected();
+	find_buffers();
+	reply_len = 0;
+	CHECK_EQ(apdu(pin, sizeof(pin)), SW_OK);
+	/* The applet saw it */
+	CHECK_EQ(oath.cmd.lc, 8);
+	CHECK_MEM(oath.data, pin + 5, 8);
+	CHECK(oath.cmd.data == msg_start + HEADER + 5);
+	/* And it is gone, with its header */
+	CHECK(all_zero(msg_start + HEADER, sizeof(pin)));
+
+	/* The largest command, as a key import would be */
+	ext[5] = CCID_DATA_MAX >> 8;
+	ext[6] = CCID_DATA_MAX & 0xff;
+	memcpy(ext + 7, pattern, CCID_DATA_MAX);
+	CHECK_EQ(apdu(ext, sizeof(ext)), SW_OK);
+	CHECK_EQ(oath.cmd.lc, CCID_DATA_MAX);
+	CHECK_MEM(oath.data, pattern, CCID_DATA_MAX);
+	CHECK(all_zero(msg_start + HEADER, sizeof(ext)));
+
+	/* Also when the applet refuses it, and when nobody handles it */
+	reply_sw = SW_SECURITY_STATUS;
+	CHECK_EQ(apdu(pin, sizeof(pin)), SW_SECURITY_STATUS);
+	CHECK(all_zero(msg_start + HEADER, sizeof(pin)));
+	exchange(ICC_POWER_ON, NULL, 0, DATA_BLOCK, &ans);
+	CHECK_EQ(apdu(pin, sizeof(pin)), SW_INS_NOT_SUPPORTED);
+	CHECK(all_zero(msg_start + HEADER, sizeof(pin)));
+	/* A malformed one */
+	CHECK_EQ(apdu(pin, sizeof(pin) - 1), SW_WRONG_LENGTH);
+	CHECK(all_zero(msg_start + HEADER, sizeof(pin)));
+}
+
+TEST(chain_is_kept_until_its_end_and_then_wiped)
+{
+	uint8_t cmd[5 + 255] = { 0x10, 0xdb, 0x3f, 0xff, 255 };
+
+	setup_selected();
+	find_buffers();
+
+	/* Two parts: their data is collected at the start of the buffer */
+	memcpy(cmd + 5, pattern, 255);
+	CHECK_EQ(apdu(cmd, sizeof(cmd)), SW_OK);
+	CHECK_MEM(msg_start, pattern, 255);
+	CHECK(all_zero(msg_start + 255, HEADER + 5));
+	memcpy(cmd + 5, pattern + 255, 255);
+	CHECK_EQ(apdu(cmd, sizeof(cmd)), SW_OK);
+	CHECK_MEM(msg_start, pattern, 510);
+	CHECK(all_zero(msg_start + 510, HEADER + 5));
+	CHECK_EQ(oath.calls, 1);
+
+	/* The last part: the applet gets all of it, then nothing is left */
+	cmd[0] = 0x00;
+	cmd[4] = 90;
+	memcpy(cmd + 5, pattern + 510, 90);
+	CHECK_EQ(apdu(cmd, 5 + 90), SW_OK);
+	CHECK_EQ(oath.calls, 2);
+	CHECK_EQ(oath.cmd.lc, 600);
+	CHECK_MEM(oath.data, pattern, 600);
+	CHECK(all_zero(msg_start, 510 + HEADER + 5 + 90));
+
+	/* A chain that is given up: by another command */
+	cmd[0] = 0x10;
+	cmd[4] = 255;
+	memcpy(cmd + 5, pattern, 255);
+	CHECK_EQ(apdu(cmd, sizeof(cmd)), SW_OK);
+	CHECK_MEM(msg_start, pattern, 255);
+	cmd[1] = 0xda;
+	CHECK_EQ(apdu(cmd, sizeof(cmd)), SW_LAST_COMMAND_EXPECTED);
+	CHECK(all_zero(msg_start, 255 + HEADER + sizeof(cmd)));
+	/* By switching the card off */
+	CHECK_EQ(apdu(cmd, sizeof(cmd)), SW_OK);
+	CHECK_MEM(msg_start, pattern, 255);
+	CHECK(exchange(ICC_POWER_OFF, NULL, 0, SLOT_STATUS, &ans));
+	CHECK(all_zero(msg_start, 255));
+}
+
+TEST(half_received_message_is_wiped)
+{
+	static uint8_t ext[7 + 600] = { 0x00, 0xdb, 0x3f, 0xff, 0, 0x02, 0x58 };
+	uint8_t msg[HEADER + sizeof(ext)] = { XFR_BLOCK, 0x5f, 0x02 };
+
+	setup_selected();
+	find_buffers();
+	memcpy(ext + 7, pattern, 600);
+	memcpy(msg + HEADER, ext, sizeof(ext));
+
+	/* The transfer ends early */
+	msg[6] = ++seq_no;
+	host_send_raw(msg, 300, false);
+	ccid_task();
+	CHECK(host_recv(&ans));
+	CHECK_EQ(ans.status, 0x40);
+	CHECK(all_zero(msg_start, 300));
+
+	/* The host aborts in the middle */
+	msg[6] = ++seq_no;
+	host_send_raw(msg, 256, false);
+	ccid_task();
+	CHECK(!all_zero(msg_start, 256));
+	mock_usb_host_ccid_abort(0, 0x21);
+	ccid_task();
+	CHECK(all_zero(msg_start, 256));
+	CHECK(host_idle());
+}
+
+TEST(response_is_wiped_once_it_has_been_fetched)
+{
+	static const uint8_t cmd[] = { 0x00, 0xcb, 0x3f, 0xff, 0x00 };
+
+	setup_selected();
+	find_buffers();
+
+	reply_len = 200;
+	CHECK_EQ(apdu(cmd, sizeof(cmd)), SW_OK);
+	CHECK(reply_is(0, 200));
+	CHECK(all_zero(resp_start, CCID_RESP_MAX));
+
+	/* A response that is fetched in parts stays until the last one */
+	reply_len = 600;
+	CHECK_EQ(apdu(cmd, sizeof(cmd)), 0x6100);
+	CHECK(reply_is(0, 256));
+	CHECK(!all_zero(resp_start + 256, 344));
+	CHECK_EQ(get_response(0), 0x6158);
+	CHECK(reply_is(256, 256));
+	CHECK(!all_zero(resp_start + 512, 88));
+	CHECK_EQ(get_response(0x58), SW_OK);
+	CHECK(reply_is(512, 88));
+	CHECK(all_zero(resp_start, CCID_RESP_MAX));
+
+	/* Or until the host turns to something else, or switches off */
+	CHECK_EQ(apdu(cmd, sizeof(cmd)), 0x6100);
+	reply_len = 0;
+	CHECK_EQ(apdu(cmd, 4), SW_OK);
+	CHECK(all_zero(resp_start, CCID_RESP_MAX));
+	reply_len = 600;
+	CHECK_EQ(apdu(cmd, sizeof(cmd)), 0x6100);
+	CHECK(!all_zero(resp_start, CCID_RESP_MAX));
+	CHECK(exchange(ICC_POWER_OFF, NULL, 0, SLOT_STATUS, &ans));
+	CHECK(all_zero(resp_start, CCID_RESP_MAX));
+}
+
 /* Time extension and abort */
 
 TEST(time_extension_once_per_second)
@@ -1381,12 +1585,90 @@ TEST(time_extension_once_per_second)
 	CHECK(host_idle());
 }
 
+/* The next message is a time extension request with this multiplier */
+static void expect_extension(uint8_t seq, uint8_t multiplier)
+{
+	CHECK(host_recv(&ans));
+	CHECK_EQ(ans.type, DATA_BLOCK);
+	CHECK_EQ(ans.seq, seq);
+	CHECK_EQ(ans.status, 0x80);
+	CHECK_EQ(ans.error, multiplier);
+	CHECK_EQ(ans.param, 0);
+	CHECK_EQ(ans.len, 0);
+	CHECK_EQ(ans.packets, 1);
+}
+
+TEST(extend_sends_at_once_with_the_multiplier)
+{
+	static const uint8_t cmd[] = { 0x00, 0x2a, 0x9e, 0x9a, 0x00 };
+	static const uint8_t mult[] = { 1, 2, 4, 255, 0 };
+	uint8_t seq;
+
+	setup_selected();
+	mode = MODE_EXTEND;
+	reply_len = 5;
+	for (size_t i = 0; i < sizeof(mult); i++) {
+		uint32_t before = millis();
+
+		extend_mult = mult[i];
+		seq = host_send(XFR_BLOCK, cmd, sizeof(cmd));
+		ccid_task();
+		/* No time has passed since the command arrived; 0 means 1 */
+		CHECK_EQ(millis(), before);
+		expect_extension(seq, mult[i] ? mult[i] : 1);
+		CHECK(host_recv(&ans));
+		CHECK_EQ(ans.seq, seq);
+		CHECK_EQ(ans.status, 0x00);
+		CHECK_EQ(ans.len, 7);
+		CHECK(host_idle());
+	}
+}
+
+TEST(extend_starts_the_second_of_keepalive_anew)
+{
+	static const uint8_t cmd[] = { 0x00, 0x2a, 0x9e, 0x9a, 0x00 };
+	uint8_t seq;
+
+	setup_selected();
+	mode = MODE_EXTEND_MIXED;
+	reply_len = 5;
+	seq = host_send(XFR_BLOCK, cmd, sizeof(cmd));
+	ccid_task();
+	expect_extension(seq, 1);
+	expect_extension(seq, 3);
+	expect_extension(seq, 1);
+	CHECK(host_recv(&ans));
+	CHECK_EQ(ans.status, 0x00);
+	CHECK_EQ(ans.len, 7);
+	CHECK(host_idle());
+}
+
+TEST(extend_gives_up_when_the_host_does_not_fetch)
+{
+	static const uint8_t cmd[] = { 0x00, 0x2a, 0x9e, 0x9a, 0x00 };
+	uint32_t before;
+
+	setup_selected();
+	mode = MODE_EXTEND_BUSY;
+	reply_len = 5;
+	before = millis();
+	host_send(XFR_BLOCK, cmd, sizeof(cmd));
+	ccid_task();
+	CHECK_EQ(millis() - before, CCID_SEND_TIMEOUT_MS);
+	/* Only the answer */
+	CHECK(host_recv(&ans));
+	CHECK_EQ(ans.status, 0x00);
+	CHECK_EQ(ans.len, 7);
+	CHECK(host_idle());
+}
+
 TEST(keepalive_outside_a_command_does_nothing)
 {
 	setup_selected();
 	mock_time_advance(5000);
 	ccid_keepalive();
 	ccid_keepalive();
+	ccid_extend(2);
 	CHECK(host_idle());
 
 	/* And does not take an abort away from the main loop */

@@ -1,9 +1,9 @@
 # Core services: store, counter, random numbers, FIDO keys, PINs
 
 This document describes the services in `src/core` that the features build
-on, beyond what `docs/ARCHITECTURE.md` says, and lists where that document
-is out of date (section 8). Random numbers have a document of their own,
-`docs/RNG.md`.
+on, beyond what `docs/ARCHITECTURE.md` says, and lists what changed against
+the first plan of that document (section 8). Random numbers have a document
+of their own, `docs/RNG.md`.
 
 Nothing described here has run on a badge yet. Section 9 lists what is
 most likely to be wrong.
@@ -194,7 +194,8 @@ records of 66 bytes, about 7 times a counter update.
 ## 4. Random numbers
 
 See `docs/RNG.md`. For the features: `rng_bytes()` and `crypto_rng()` as
-before. New: `rng_event()`, see section 8.
+before. `rng_event()` (section 8) is called by the button scan and by the
+USB interrupt.
 
 ## 5. FIDO keys
 
@@ -261,7 +262,8 @@ signing does not depend on the random number generator.
 
 Secrets are read from the store for each operation and not kept in RAM.
 The copies on the stack are overwritten before the functions return, and
-so is the stack area below them that BearSSL used (`wipe_stack()`).
+so is the stack area below them that BearSSL used (`wipe_stack()`, 4096
+bytes).
 
 Neither `fidokey_create()` nor the signing functions ask the user or
 count: user presence and `counter_next()` are the business of the
@@ -366,13 +368,49 @@ change that on this chip, and the dump contains the keys anyway (section
 ```c
 void wipe(void *p, size_t len);           /* zero, not optimised away */
 int equal_ct(const void *a, const void *b, size_t len);  /* constant time */
-void wipe_stack(void);                    /* zero 3K of stack below the caller */
+void wipe_stack_bytes(size_t n);          /* zero n bytes of stack below the caller */
+#define WIPE_STACK_BYTES 4096
+void wipe_stack(void);                    /* wipe_stack_bytes(WIPE_STACK_BYTES) */
 ```
+
+`wipe_stack_bytes()` takes the n bytes as a local array of a function
+that is not inlined, so they lie where the calls the caller made before
+had their frames, and they are in use for the duration of the call: a
+path that ends with a wipe is at least n bytes deep.
+
+What the callers have to cover, from the frame sizes of the cross
+compiler as the feature documents report them:
+
+| Below the caller | Bytes | Source |
+|------------------|-------|--------|
+| ECDSA P-256 signature, raw | 2.3K | `docs/u2f.md` |
+| ECDSA P-256 signature, DER, with SHA-256 | 2.8K | `docs/piv.md` |
+| P-256 multiplication (ECDH, public key) | 1.3K | `docs/openpgp.md` |
+| HMAC with SHA-512, one credential of OATH | under 2.6K from `ccid_task()` | `docs/oath.md` |
+| ECDSA with a SHA-512 hash below it | 3.2K | `docs/openpgp.md` |
+| RSA 2048 private key operation | 2.5K | `docs/piv.md` |
+| RSA key generation drawing random numbers | 5.0K | `docs/openpgp.md` |
+
+The default of 4096 covers every row but the last with at least 0.9K to
+spare (the 3072 it used to be left 0.3K over the P-256 signature and
+nothing over the SHA-512 row). It is what `fidokey` and OATH use. The
+OpenPGP and PIV applets wipe 5120 and 4096 bytes with functions of their
+own, which have fixed frames that `-fstack-usage` can report;
+`wipe_stack_bytes()` has a frame of variable size, which that option
+reports as "dynamic" without the n bytes.
+
+What it costs: the deepest paths through `wipe_stack()` are U2F with about
+4.5K from the entry of its hook (4.9K when it makes its certificate) and
+OATH with about 5.4K from `ccid_task()`. Both stay below the deepest path of
+the firmware, 6.9K in the OpenPGP applet, of the 19.4K that the 13.3K of
+static data leave for the stack.
 
 ## 8. Changes to the contract
 
-`docs/ARCHITECTURE.md` was not edited. These are the points where it no
-longer matches the code, for whoever brings it up to date.
+These are the points where the core differs from the first plan in
+`docs/ARCHITECTURE.md`. That document has since been corrected where it
+called these parts placeholders (its sections 1, 5, 6 and 11); the details
+are only here.
 
 Section 1 (module map):
 - `src/board/rng.c` and `src/core/store.c` are no placeholders any more.
@@ -402,11 +440,13 @@ Section 6:
     display shows "RNG ERR" (`docs/RNG.md`). Booting is not affected.
   - New: `void rng_event(uint32_t value)` in `core/rng.h`, to be called
     with a fine time stamp when something happens whose timing is not
-    predictable from outside. It may be called from interrupt handlers.
-    Suggested callers, in files that belong to others: `btn_scan()` on a
-    button edge and the USB interrupt on a received packet, each with
-    `R32_RTC_CNT_32K` or a timer count as value. The generator works
-    without them.
+    predictable from outside. It may be called from interrupt handlers,
+    and is: by `btn_scan()` on every debounced edge of a button, with the
+    count of the 32 kHz oscillator (`R32_RTC_CNT_32K`), and by the USB
+    interrupt for every packet it queues on the FIDO and CCID endpoints,
+    with the count of the display timer (`R32_TMR0_COUNT`, 60 MHz). Each
+    call is a rotation and two XORs into 16 bytes that the next
+    `rng_bytes()` mixes in. The generator works without them.
 - **Store.** The paragraph about the placeholder is obsolete. Added
   limits: 256 records, id 0xffff reserved, records over 2024 bytes take a
   block each (section 2, Limits). The remark that `store_wipe()`
@@ -455,5 +495,8 @@ In the order of how likely it is to need work:
    full store.
 5. **Flash endurance** of this chip: the estimate in section 3 assumes a
    figure.
-6. **Stack.** `wipe_stack()` assumes BearSSL uses less than 3K below the
-   caller for P-256; measured nowhere.
+6. **Stack.** `wipe_stack()` assumes BearSSL uses less than 4K below the
+   caller for P-256 (section 7); the figures are frame sizes added up
+   along the call graph, not a high-water mark measured on the chip.
+7. **`rng_event()` from the interrupts**: that the two counters it is
+   given run and are not in step with the events (`docs/RNG.md`).

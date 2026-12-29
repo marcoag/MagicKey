@@ -3,6 +3,7 @@
  * turned into polled events.
  */
 #include "button.h"
+#include "core/rng.h"
 
 #define DEBOUNCE_HIGH_THRES (200) /* 0-255 */
 #define DEBOUNCE_LOW_THRES (55) /* 0-255 */
@@ -48,7 +49,12 @@ static int debounce(int key, int is_press)
 
 static void check(int k)
 {
-	if (debounce(k, isPressed(k))) {
+	int was = flag[k];
+
+	if (debounce(k, isPressed(k)) != was)
+		/* When a finger moves is something nobody outside knows */
+		rng_event(BTN_TIMESTAMP());
+	if (flag[k]) {
 		down[k] = 1;
 		if (muted[k])
 			return;

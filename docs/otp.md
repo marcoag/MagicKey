@@ -114,7 +114,7 @@ its own.
 |---------|------|
 | `OTP 1`, `OTP 2` | while typing, and 0.8 s longer |
 | `EMPTY` | the slot is empty |
-| `NO USB` | the keyboard is not ready (`kbd_ready()` false: not configured, or the host does not fetch reports). Nothing is typed and no counter moves |
+| `NO USB` | the keyboard is not ready (`kbd_ready()` false: not configured, or the host does not fetch reports): nothing is typed and no counter moves. Or the host stopped fetching reports while the code was typed (`kbd_type()` or `kbd_send_keys()` returned false): it has a part of the code, and the counter has moved on |
 | `CR ONLY` | the slot holds a challenge-response key |
 | `USED UP` | the counter of the slot is at its end |
 | `ERROR` | the store failed, or the record is unreadable |
@@ -351,9 +351,11 @@ without a badge.
   access code protects against a program on the computer reprogramming
   the slots, not against someone holding the badge.
 - A long press types into whatever window has the focus.
-- `kbd_type()` reports no result: if the host stops fetching reports in
-  the middle, the rest of the code is lost and the badge still shows
-  `OTP n`. The counter has moved on in any case.
+- If the host stops fetching reports in the middle (each report waits
+  half a second for it), the rest of the code is lost, the counter has
+  moved on, and the badge shows `NO USB` for 1.5 s in place of `OTP n`.
+  What the host got of the code cannot be taken back; a static password
+  may be half typed.
 - The 0.8 s the slot text stays after typing end with `ui_idle()`; a
   text another feature put up in that moment would be removed with it.
 - The timestamp of the modhex format stands still while the flash is

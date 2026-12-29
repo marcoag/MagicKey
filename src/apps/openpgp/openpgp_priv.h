@@ -66,14 +66,6 @@ bool openpgp_tlv(const uint8_t **p, const uint8_t *end, uint16_t *tag,
 		uint16_t *len, const uint8_t **val);
 
 /*
- * Keeps the host waiting: ccid_keepalive(), and remembers when a time
- * extension went out. openpgp_keepalive_now() waits until the next one may
- * be sent and sends it, so that what follows has a full waiting time.
- */
-void openpgp_keepalive(void);
-void openpgp_keepalive_now(void);
-
-/*
  * Keys. All return a status word. out must have room for OPENPGP_SCRATCH
  * bytes; what it held besides the result is wiped.
  */

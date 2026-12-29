@@ -483,6 +483,54 @@ TEST(code_is_shown_large_with_its_time_left)
 	CHECK(ui_is_idle());
 }
 
+static bool code_seen_by_idle;
+
+static void idle_code_shown(void)
+{
+	code_seen_by_idle |= ui_code_shown();
+}
+
+TEST(code_shown_tells_whether_the_code_screen_is_up)
+{
+	ui_host_reset();
+	CHECK(!ui_code_shown());
+	ui_boot();
+	CHECK(!ui_code_shown());
+	ui_idle();
+	CHECK(!ui_code_shown());
+
+	ui_show_code("492031", 15, 30);
+	CHECK(ui_code_shown());
+	/* Moving the bar, the mark of ui_busy() and time change nothing */
+	ui_show_code("492031", 14, 30);
+	ui_busy();
+	loop_ms(3000);
+	CHECK(ui_code_shown());
+	ui_show_code("12345678", 0, 0);
+	CHECK(ui_code_shown());
+
+	/* Every other screen ends it */
+	ui_show("TEXT");
+	CHECK(!ui_code_shown());
+	ui_show_code("492031", 15, 30);
+	ui_idle();
+	CHECK(!ui_code_shown());
+	ui_show_code("492031", 15, 30);
+	ui_menu("INFO", 0, 5);
+	CHECK(!ui_code_shown());
+	ui_show_code("492031", 15, 30);
+	code_seen_by_idle = false;
+	CHECK_EQ(ui_confirm("LOGIN?", 300, idle_code_shown), UI_TIMEOUT);
+	CHECK(!code_seen_by_idle);
+	CHECK(!ui_code_shown());
+
+	/* What is not a code is a text */
+	ui_show_code("123456789", 15, 30);
+	CHECK(!ui_code_shown());
+	ui_show_code("12AB", 15, 30);
+	CHECK(!ui_code_shown());
+}
+
 TEST(busy_mark_runs_and_goes_away)
 {
 	int min_x = LED_COLS, max_x = 0;

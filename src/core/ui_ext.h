@@ -1,6 +1,7 @@
 #ifndef CORE_UI_EXT_H
 #define CORE_UI_EXT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /*
@@ -18,6 +19,14 @@
  * ui_show() would.
  */
 void ui_show_code(const char *digits, uint8_t seconds_left, uint8_t period);
+
+/*
+ * True while the screen of ui_show_code() is on the display: from a call
+ * with 1 to 8 digits until anything else is shown. A feature that redraws
+ * its code, or ends it with ui_idle(), asks this first, so that it does
+ * not take the display away from whoever has it now.
+ */
+bool ui_code_shown(void);
 
 /*
  * Tells the user that the badge is working. To be called again and again

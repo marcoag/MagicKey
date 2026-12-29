@@ -9,6 +9,7 @@
 
 #include "CH58x_common.h"
 
+#include "core/rng.h"
 #include "usb/desc.h"
 #include "usb/usb.h"
 #include "usb/usb_priv.h"
@@ -284,6 +285,12 @@ static void rx_packet(uint8_t ep, struct rxq *q, const uint8_t *buf,
 	q->count++;
 	if (q->count >= RXQ_DEPTH)
 		ep_set_rx_res(ep, UEP_R_RES_NAK);
+	/*
+	 * For the random number generator: where in the display tick (a
+	 * count at 60 MHz) the packet arrived. The host sends by its own
+	 * clock.
+	 */
+	rng_event(R32_TMR0_COUNT);
 }
 
 static void transfer(uint8_t status)

@@ -35,6 +35,9 @@
 static uint8_t seq_no;
 static uint8_t msg[HEADER + CCID_RESP_MAX + 2 + 64];
 static int msg_len;
+/* Time extension requests seen, and the multiplier of the last one */
+static int wtx_count;
+static uint8_t wtx_mult;
 
 static void host_send(uint8_t type, const uint8_t *data, size_t len)
 {
@@ -76,6 +79,8 @@ static bool host_exchange(uint8_t type, const uint8_t *data, size_t len)
 		if (n < USB_PACKET_SIZE) {
 			/* Time extensions come first; skip them */
 			if (msg_len == HEADER && (msg[7] & 0xc0) == 0x80) {
+				wtx_count++;
+				wtx_mult = msg[8];
 				msg_len = 0;
 				continue;
 			}
@@ -2143,33 +2148,51 @@ TEST(generate_rsa)
 }
 
 /*
- * A long step starts with a whole waiting time of the host ahead: when
- * the last time extension is not fresh, the next one is waited for.
+ * An RSA operation cannot be interrupted: right before it the host is
+ * asked for two waiting times, without waiting for anything.
  */
-TEST(keepalive_before_long_step)
+TEST(rsa_operation_asks_for_time_first)
 {
+	uint8_t block[256], hash[32];
 	uint32_t t0;
 
 	start();
+	authenticate();
+	/* The import checks the key with one private key operation */
+	wtx_count = 0;
+	t0 = millis();
+	CHECK_EQ(import_rsa(0x9a, -1), 0x9000);
+	CHECK_EQ(wtx_count, 1);
+	CHECK_EQ(wtx_mult, 2);
+	CHECK_EQ(millis(), t0);
+
+	rsa_block(block, 3);
+	CHECK_EQ(verify("123456"), 0x9000);
+	mock_ui_push_answer(UI_YES);
+	wtx_count = 0;
+	wtx_mult = 0;
+	CHECK_EQ(sign(ALG_RSA, 0x9a, block, 256), 0x9000);
+	CHECK_EQ(wtx_count, 1);
+	CHECK_EQ(wtx_mult, 2);
+	CHECK_EQ(millis(), t0);
+
+	/* Also when the last request has just gone out */
 	mock_time_advance(5000);
 	t0 = millis();
-	piv_session.wtx_ms = t0;
-	mock_time_advance(99);
-	piv_keepalive_before(100);
-	CHECK_EQ(millis() - t0, 99);
-	CHECK_EQ(piv_session.wtx_ms, t0);
-	mock_time_advance(1);
-	piv_keepalive_before(100);
-	CHECK_EQ(millis() - t0, CCID_WTX_MS);
-	CHECK_EQ(piv_session.wtx_ms, t0 + CCID_WTX_MS);
-	/* Same clock as the transport: not before a full interval */
-	mock_time_advance(CCID_WTX_MS - 1);
-	piv_keepalive();
-	CHECK_EQ(piv_session.wtx_ms, t0 + CCID_WTX_MS);
-	mock_time_advance(1);
-	piv_keepalive();
-	CHECK_EQ(piv_session.wtx_ms, t0 + 2 * CCID_WTX_MS);
+	mock_ui_push_answer(UI_YES);
+	wtx_count = 0;
+	CHECK_EQ(sign(ALG_RSA, 0x9a, block, 256), 0x9000);
+	CHECK_EQ(wtx_count, 1);
+	CHECK_EQ(wtx_mult, 2);
+	CHECK_EQ(millis(), t0);
 
+	/* P-256 is over long before the host loses patience */
+	CHECK_EQ(import_ec(0x9e, ec_priv, 32, -1, -1), 0x9000);
+	memset(hash, 0x5a, sizeof(hash));
+	mock_ui_push_answer(UI_YES);
+	wtx_count = 0;
+	CHECK_EQ(sign(ALG_P256, 0x9e, hash, 32), 0x9000);
+	CHECK_EQ(wtx_count, 0);
 }
 
 /* A key that is replaced is gone from the flash */

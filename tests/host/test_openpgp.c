@@ -12,6 +12,7 @@
 #include "apps/openpgp/openpgp_priv.h"
 #include "core/pin.h"
 #include "core/store.h"
+#include "core/time.h"
 #include "core/ui.h"
 #include "mock_ui_ext.h"
 #include "transport/ccid.h"
@@ -27,6 +28,8 @@
 
 static uint8_t seq_no;
 static int wtx_count; /* time extension requests seen */
+static uint8_t wtx_mult; /* the multiplier of the last one */
+static uint8_t msg_error; /* bError of the last message */
 static uint8_t rbuf[8192]; /* response data of the last command */
 static int rlen;
 
@@ -69,6 +72,7 @@ static int host_recv(uint8_t *type, uint8_t *status, uint8_t *data, size_t max)
 		return -1;
 	*type = msg[0];
 	*status = msg[7];
+	msg_error = msg[8];
 	CHECK_EQ(msg[6], seq_no);
 	memcpy(data, msg + HEADER, total - HEADER);
 	return total - HEADER;
@@ -93,6 +97,7 @@ static uint16_t xfr(const uint8_t *apdu, size_t len)
 		if ((status & 0xc0) != 0x80)
 			break;
 		wtx_count++;
+		wtx_mult = msg_error;
 	}
 	CHECK_EQ(status, 0);
 	if (n < 2 || rlen + n - 2 > (int)sizeof(rbuf)) {
@@ -1595,6 +1600,7 @@ TEST(x25519_ecdh)
 TEST(rsa_import_sign_decipher_authenticate)
 {
 	uint8_t hash[32], di[103], c[257], msg[245];
+	uint32_t now;
 
 	fresh();
 	login();
@@ -1619,11 +1625,17 @@ TEST(rsa_import_sign_decipher_authenticate)
 	sha256("sample", 6, hash);
 	digest_info(hash, di);
 	wtx_count = 0;
+	now = millis();
 	CHECK_EQ(sign(di, 51), SW_OK);
 	CHECK(got(rsa_sig_sample, 256));
 	CHECK(rsa_sig_ok(hash));
-	/* The host was asked for time before the long computation */
-	CHECK(wtx_count >= 1);
+	/*
+	 * The host was asked for two waiting times right before the long
+	 * computation, without a wait for the request to be due
+	 */
+	CHECK_EQ(wtx_count, 1);
+	CHECK_EQ(wtx_mult, 2);
+	CHECK_EQ(millis(), now);
 
 	/* Authentication signs the same way */
 	CHECK_EQ(authenticate(di, 51), SW_OK);

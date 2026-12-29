@@ -93,9 +93,11 @@ the badge; this has not been checked on hardware.
 |-------|--------|------|
 | Question | KEY1 | yes |
 | | KEY2 | no |
-| Idle screen | KEY1 held 0.5 s | `otp_button_event(1)` |
-| | KEY2 held 0.5 s | `otp_button_event(2)` |
+| Idle screen | KEY1 held 0.5 s | `otp_button_event(1)`: types the code of OTP slot 1 |
+| | KEY2 held 0.5 s | `otp_button_event(2)`: types the code of OTP slot 2 |
+| | KEY2 pressed shortly | `app_show_next()`: the next OATH code flagged "show on badge" |
 | | KEY1 and KEY2 held together 1 s | opens the menu |
+| A code of the OATH feature | KEY2 pressed shortly | the next one |
 | Menu | KEY2 | next item |
 | | KEY1 | select |
 | | KEY2 held 0.5 s, or 15 s without a button | close |
@@ -136,6 +138,7 @@ feature needs an item, it is added in `src/board/menu.c`.
 
 ```c
 void ui_show_code(const char *digits, uint8_t seconds_left, uint8_t period);
+bool ui_code_shown(void);
 void ui_busy(void);
 ```
 
@@ -145,23 +148,31 @@ void ui_busy(void);
   `ui_show()`, `ui_show_code()`, `ui_confirm()` or `ui_idle()`; calling it
   again with the same digits only moves the bar, so OATH calls it once a
   second. Anything that is not 1 to 8 digits is shown as `ui_show()` would.
+- `ui_code_shown()`: true while the code screen is the one on display,
+  that is from a `ui_show_code()` with 1 to 8 digits until the next
+  `ui_show()`, `ui_confirm()`, `ui_idle()`, the menu or the boot
+  animation. A feature that redraws its code once a second, or ends it
+  with `ui_idle()`, asks this first and leaves the display alone when the
+  answer is no: someone else has it. It does not say whose code is shown.
 - `ui_busy()`: says that the badge is working. To be called again and again
   during a long computation; every call is cheap and redraws at most every
   20 ms. The mark disappears 0.3 s after the calls have stopped and the
   main loop runs again. Does nothing while `ui_confirm()` waits, so it can
-  be called from keep-alive code without a check. **Proposed wiring:**
-  `ctaphid_keepalive()` with the status "processing" and `ccid_keepalive()`
-  call `ui_busy()`; then every feature that keeps the host informed also
-  keeps the user informed.
+  be called from keep-alive code without a check.
+  `ctaphid_keepalive_processing()`, `ccid_keepalive()` and `ccid_extend()`
+  call it, so every feature that keeps the host informed also keeps the
+  user informed.
 
-These two are in a header of their own because `core/ui.h` belongs to the
-core; they should move into `core/ui.h` and section 6 of ARCHITECTURE.md.
+These three are in a header of their own because `core/ui.h` belongs to
+the core.
 
 Host mocks (`tests/host/mock_ui_ext.c`, handles in
 `tests/host/mock_ui_ext.h`): `ui_show_code()` shows the digits like
 `ui_show()`, so `mock_ui_text()` returns them; `mock_ui_code_count()`,
 `mock_ui_code_seconds_left()`, `mock_ui_code_period()` and
-`mock_ui_busy_count()` tell the rest. `mock_reset()` resets them.
+`mock_ui_busy_count()` tell the rest. `ui_code_shown()` is true after a
+`ui_show_code()` with 1 to 8 digits until the mock of `ui_show()`,
+`ui_idle()` or `ui_confirm()` is called. `mock_reset()` resets them.
 
 ### More precise than section 6
 
@@ -187,7 +198,9 @@ Host mocks (`tests/host/mock_ui_ext.c`, handles in
   ```
   buttons             menu_task(): both buttons held open the menu,
                       and the menu gets the buttons while it is open;
-                      otherwise a long press on the idle screen
+                      otherwise a short press of KEY2 on the idle screen
+                      or over a code      -> app_show_next()
+                      and a long press on the idle screen
                                             -> otp_button_event()
   ```
 - `src/board/ui_board.h`: `ui_init()`, `ui_boot()`, `ui_menu()`,

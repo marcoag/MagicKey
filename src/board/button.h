@@ -27,6 +27,7 @@ bool host_boot_key_raw(void);
 #define isBootKeyPressed() host_boot_key_raw()
 #define BTN_IRQ_OFF() ((void)0)
 #define BTN_IRQ_ON() ((void)0)
+#define BTN_TIMESTAMP() (0u)
 
 #else /* HOST_TEST */
 
@@ -72,6 +73,13 @@ bool host_boot_key_raw(void);
 /* The tick interrupt calls btn_scan(). */
 #define BTN_IRQ_OFF() PFIC_DisableIRQ(TMR0_IRQn)
 #define BTN_IRQ_ON() PFIC_EnableIRQ(TMR0_IRQn)
+
+/*
+ * A count that does not run in step with the button scan, for the random
+ * number generator: the 32 kHz oscillator is independent of the system
+ * clock that times the scan.
+ */
+#define BTN_TIMESTAMP() (R32_RTC_CNT_32K)
 
 #endif /* HOST_TEST */
 

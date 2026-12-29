@@ -33,6 +33,7 @@
 #define ui_is_idle real_ui_is_idle
 #define ui_tick real_ui_tick
 #define ui_show_code real_ui_show_code
+#define ui_code_shown real_ui_code_shown
 #define ui_busy real_ui_busy
 #define delay_ms host_delay_ms
 
@@ -190,6 +191,10 @@ static void counted_store_wipe(void)
 
 /* Calls of otp_button_event() the main loop would have made, per slot */
 static int otp_events[3];
+/* Calls of app_show_next() it would have made */
+static int show_events;
+/* What app_show_active() says: a code of a feature is on the display */
+static bool show_active;
 
 /* Call at the start of every test, after the mock_reset() of test.h. */
 UNUSED static void ui_host_reset(void)
@@ -198,6 +203,8 @@ UNUSED static void ui_host_reset(void)
 	key_script_len = 0;
 	host_ms_hook = NULL;
 	memset(otp_events, 0, sizeof(otp_events));
+	show_events = 0;
+	show_active = false;
 	poweroff_count = reset_count = bootloader_count = wipe_count = 0;
 	bootloader_key_held = false;
 	host_boot_key = 1;
@@ -217,12 +224,14 @@ UNUSED static void loop_ms(uint32_t ms)
 		if (!menu_task()) {
 			bool long1 = btn_take_long(KEY1);
 			bool long2 = btn_take_long(KEY2);
+			bool press2 = btn_take_press(KEY2);
 
 			(void)btn_take_down(KEY1);
 			(void)btn_take_down(KEY2);
 			(void)btn_take_press(KEY1);
-			(void)btn_take_press(KEY2);
-			if (ui_is_idle() && long1)
+			if (press2 && (ui_is_idle() || show_active))
+				show_events++;
+			else if (ui_is_idle() && long1)
 				otp_events[1]++;
 			else if (ui_is_idle() && long2)
 				otp_events[2]++;

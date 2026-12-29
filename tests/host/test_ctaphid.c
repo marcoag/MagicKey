@@ -31,12 +31,14 @@ static enum cbor_mode cbor_mode;
 static int cbor_calls, u2f_calls;
 static uint16_t hook_req_len, hook_resp_max;
 static uint8_t hook_req[CTAPHID_MAX_MESSAGE];
+static const uint8_t *hook_req_buf; /* the request buffer of the transport */
 static bool cancelled_at_start;
 
 static void record(const uint8_t *req, uint16_t req_len, uint16_t resp_max)
 {
 	hook_req_len = req_len;
 	hook_resp_max = resp_max;
+	hook_req_buf = req;
 	memcpy(hook_req, req, req_len);
 	cancelled_at_start = ctaphid_cancelled();
 }
@@ -555,6 +557,43 @@ TEST(cbor_goes_to_the_ctap2_hook)
 	CHECK_EQ(m.data[0], 0x00);
 	CHECK_MEM(m.data + 1, pattern, 300);
 	CHECK(host_idle());
+}
+
+TEST(request_is_wiped_after_the_hook_returned)
+{
+	struct msg m;
+	uint32_t cid;
+
+	setup();
+	cid = open_channel();
+	/* The hooks see the request, and afterwards it is gone */
+	host_send(cid, CTAPHID_CBOR, pattern, CTAPHID_MAX_MESSAGE);
+	ctaphid_task();
+	CHECK_EQ(cbor_calls, 1);
+	CHECK_MEM(hook_req, pattern, CTAPHID_MAX_MESSAGE);
+	for (int i = 0; i < CTAPHID_MAX_MESSAGE; i++)
+		CHECK_EQ(hook_req_buf[i], 0);
+	/* The answer was built from it before */
+	CHECK(host_recv(&m));
+	CHECK_EQ(m.len, CTAPHID_MAX_MESSAGE);
+	CHECK_MEM(m.data + 1, pattern, CTAPHID_MAX_MESSAGE - 1);
+
+	host_send(cid, CTAPHID_MSG, pattern, 73);
+	ctaphid_task();
+	CHECK_EQ(u2f_calls, 1);
+	CHECK_MEM(hook_req, pattern, 73);
+	for (int i = 0; i < 73; i++)
+		CHECK_EQ(hook_req_buf[i], 0);
+	CHECK(host_recv(&m));
+	CHECK_EQ(m.len, 75);
+
+	/* Also when the user did not answer */
+	cbor_mode = CBOR_CONFIRM;
+	host_send(cid, CTAPHID_CBOR, pattern, 100);
+	ctaphid_task();
+	CHECK_EQ(cbor_calls, 2);
+	for (int i = 0; i < 100; i++)
+		CHECK_EQ(hook_req_buf[i], 0);
 }
 
 TEST(largest_request_and_response)

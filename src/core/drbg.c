@@ -98,6 +98,7 @@ void drbg_init(void)
 	wipe(&drbg, sizeof(drbg));
 	state = DRBG_UNSEEDED;
 	pool_dirty = false;
+	pool_pos = 0;
 	for (int i = 0; i < 4; i++)
 		pool[i] = 0;
 }

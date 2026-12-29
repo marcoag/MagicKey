@@ -137,7 +137,6 @@ struct piv_session {
 	uint8_t touch_slot;
 	uint8_t chal[16];
 	uint32_t touch_ms;
-	uint32_t wtx_ms; /* when the host last got a reason to wait */
 };
 
 extern struct piv_session piv_session;
@@ -164,8 +163,6 @@ size_t piv_tlv_head(uint8_t *out, uint8_t tag, size_t len);
 
 /* piv.c */
 bool piv_touch(const char *verb, uint8_t slot, uint8_t policy);
-void piv_keepalive(void);
-void piv_keepalive_before(uint32_t fresh_ms);
 void piv_wipe_stack(void);
 
 /* piv_obj.c */

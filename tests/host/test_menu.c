@@ -98,6 +98,64 @@ TEST(a_single_long_press_is_still_the_otp_button)
 	CHECK(ui_is_idle());
 }
 
+TEST(a_short_press_of_key2_asks_for_the_next_code)
+{
+	ui_host_reset();
+	ui_idle();
+	key_press_at(100, KEY2, 200);
+	loop_ms(1000);
+	CHECK_EQ(show_events, 1);
+	CHECK_EQ(otp_events[1] + otp_events[2], 0);
+	CHECK(!menu_is_open());
+
+	/* KEY1 has no short press, and a long press is not a short one */
+	key_press_at(100, KEY1, 200);
+	loop_ms(1000);
+	key_press_at(100, KEY2, 800);
+	loop_ms(1500);
+	CHECK_EQ(show_events, 1);
+	CHECK_EQ(otp_events[1], 0);
+	CHECK_EQ(otp_events[2], 1);
+
+	/* Not over the text of someone else */
+	ui_show("BUSY");
+	key_press_at(100, KEY2, 200);
+	loop_ms(1000);
+	CHECK_EQ(show_events, 1);
+	CHECK_STR(text, "BUSY");
+
+	/* But over a code the feature itself has put up */
+	ui_show_code("492031", 15, 30);
+	show_active = true;
+	key_press_at(100, KEY2, 200);
+	loop_ms(1000);
+	CHECK_EQ(show_events, 2);
+	/* The long press stays without effect there */
+	key_press_at(100, KEY2, 800);
+	loop_ms(1500);
+	CHECK_EQ(show_events, 2);
+	CHECK_EQ(otp_events[2], 1);
+}
+
+TEST(buttons_of_the_menu_do_not_ask_for_a_code)
+{
+	ui_host_reset();
+	open_menu();
+	tap(KEY2);
+	tap(KEY2);
+	go_to("EXIT");
+	tap(KEY1);
+	CHECK(!menu_is_open());
+	loop_ms(500);
+	CHECK_EQ(show_events, 0);
+
+	/* Nor the answer to a question */
+	key_press_at(300, KEY2, 200);
+	CHECK_EQ(ui_confirm("LOGIN?", 5000, NULL), UI_NO);
+	loop_ms(1000);
+	CHECK_EQ(show_events, 0);
+}
+
 TEST(both_buttons_released_early_do_nothing)
 {
 	ui_host_reset();
@@ -108,6 +166,7 @@ TEST(both_buttons_released_early_do_nothing)
 	CHECK(!menu_is_open());
 	CHECK(ui_is_idle());
 	CHECK_EQ(otp_events[1] + otp_events[2], 0);
+	CHECK_EQ(show_events, 0);
 
 	/* One of them stays down afterwards: still nothing */
 	key_press_at(100, KEY1, 3000);

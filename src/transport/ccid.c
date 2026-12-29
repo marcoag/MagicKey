@@ -8,6 +8,7 @@
 #include "core/time.h"
 #include "core/ui.h"
 #include "core/ui_ext.h"
+#include "core/wipe.h"
 #include "transport/ccid.h"
 #include "usb/usb.h"
 
@@ -75,32 +76,34 @@
  *   81  TD1  TD2 follows, protocol T=1
  *   31  TD2  TA3 and TB3 follow, protocol T=1
  *   FE  TA3  IFSC 254
- *   55  TB3  BWI 5, CWI 5
+ *   75  TB3  BWI 7, CWI 5
  *   80       historical bytes: compact TLV objects follow
  *   31 C1    card service data: selection by full and by partial DF
  *            name, no MF
  *   73 C0 01 C0   card capabilities: selection by full and by partial DF
  *            name; data unit of one byte; command chaining, extended Lc
  *            and Le, no logical channels
- *   9E  TCK  makes the XOR of T0 to TCK zero
+ *   BE  TCK  makes the XOR of T0 to TCK zero
  *
- * The interface bytes follow what Gnuk and Pico Keys announce for T=1
- * (IFSC 254, the waiting times of Gnuk); the historical bytes state what
- * the dispatcher below implements.
+ * IFSC and CWI follow what Gnuk and Pico Keys announce for T=1. BWI 7
+ * makes the block waiting time 11.4 s at the 4 MHz of the descriptor
+ * (BWI 5: 2.9 s), so that an RSA 2048 operation, which cannot be
+ * interrupted, fits into one. The historical bytes state what the
+ * dispatcher below implements.
  */
 const uint8_t ccid_atr[CCID_ATR_SIZE] = {
-	0x3b, 0x87, 0x81, 0x31, 0xfe, 0x55,
+	0x3b, 0x87, 0x81, 0x31, 0xfe, 0x75,
 	0x80, 0x31, 0xc1, 0x73, 0xc0, 0x01, 0xc0,
-	0x9e,
+	0xbe,
 };
 
 /*
  * T=1 parameters, matching the answer to reset: Fi/Di 372/1, LRC and
- * direct convention, no extra guard time, BWI 5 and CWI 5, clock never
+ * direct convention, no extra guard time, BWI 7 and CWI 5, clock never
  * stopped, IFSC 254, NAD 0.
  */
 static const uint8_t t1_parameters[T1_PARAMETERS_SIZE] = {
-	0x11, 0x10, 0x00, 0x55, 0x00, 0xfe, 0x00,
+	0x11, 0x10, 0x00, 0x75, 0x00, 0xfe, 0x00,
 };
 
 /*
@@ -202,13 +205,18 @@ static void chain_reset(void)
 	card.chain_len = 0;
 }
 
-/* Power off or reset: nothing is selected afterwards. */
+/*
+ * Power off or reset: nothing is selected afterwards, and what was left
+ * of a command chain and of a response is overwritten.
+ */
 static void card_reset(void)
 {
 	if (card.applet && card.applet->deselect)
 		card.applet->deselect();
 	card.applet = NULL;
 	card.resp_left = 0;
+	wipe(msg_buf, card.chain_len);
+	wipe(resp_buf, sizeof(resp_buf));
 	chain_reset();
 }
 
@@ -560,17 +568,28 @@ static void xfr_block(uint8_t *apdu, uint32_t len, uint8_t seq)
 	else
 		chain_reset();
 
+	/*
+	 * The command has been dealt with, and it may have held a PIN or a
+	 * key: its bytes go. Only the data of a chain that is still being
+	 * collected stays, at the start of the buffer.
+	 */
+	wipe(msg_buf + card.chain_len,
+			(size_t)(apdu + len - (msg_buf + card.chain_len)));
+
 	if (aborting) {
 		/* Aborted while the applet was working */
 		card.resp_left = 0;
 		send_failure(RDR_DATA_BLOCK, seq, icc_status(),
 				ERR_CMD_ABORTED);
-		return;
+	} else {
+		sw_bytes[0] = sw >> 8;
+		sw_bytes[1] = sw & 0xff;
+		send_message(RDR_DATA_BLOCK, seq, icc_status(), 0, 0, out,
+				out_len, sw_bytes, sizeof(sw_bytes));
 	}
-	sw_bytes[0] = sw >> 8;
-	sw_bytes[1] = sw & 0xff;
-	send_message(RDR_DATA_BLOCK, seq, icc_status(), 0, 0, out, out_len,
-			sw_bytes, sizeof(sw_bytes));
+	/* The response too, unless a part waits for GET RESPONSE */
+	if (!card.resp_left)
+		wipe(resp_buf, sizeof(resp_buf));
 }
 
 /* A message is complete: len bytes of data behind the header at msg. */
@@ -697,9 +716,19 @@ static void rx_packet(const uint8_t *packet, uint8_t n)
 		rx.len = 0;
 		handle_message(msg, len, false);
 	} else if (n < USB_PACKET_SIZE) {
+		len = rx.len;
 		rx.len = 0;
 		handle_message(msg, 0, true);
+		wipe(msg, len);
 	}
+}
+
+/* Gives up a message that is half received, and overwrites that half. */
+static void rx_drop(void)
+{
+	if (rx.len && !rx.too_long)
+		wipe(msg_buf + card.chain_len, rx.len);
+	rx.len = 0;
 }
 
 static void note_abort(uint8_t seq)
@@ -720,9 +749,9 @@ void ccid_task(void)
 	if (usb_configured() != was_configured) {
 		/* The bus was reset or the device configured: start over */
 		was_configured = !was_configured;
+		rx_drop();
 		card_reset();
 		card.active = false;
-		rx.len = 0;
 		aborting = false;
 		notify_pending = was_configured;
 	}
@@ -731,25 +760,43 @@ void ccid_task(void)
 
 	if (usb_ccid_take_abort(&slot, &seq) && slot == 0) {
 		note_abort(seq);
-		rx.len = 0;
+		rx_drop();
 	}
 
 	while ((n = usb_ccid_read(packet)) >= 0)
 		rx_packet(packet, n);
 }
 
+/* A time extension request: the host waits multiplier waiting times more */
+static void wtx_message(uint8_t msg[CCID_HEADER], uint8_t multiplier)
+{
+	memset(msg, 0, CCID_HEADER);
+	msg[0] = RDR_DATA_BLOCK;
+	msg[6] = run.seq;
+	msg[7] = CMD_TIME_EXTENSION | ICC_ACTIVE;
+	msg[8] = multiplier;
+}
+
+void ccid_extend(uint8_t multiplier)
+{
+	uint8_t msg[CCID_HEADER];
+
+	if (!run.active)
+		return;
+	ui_busy();
+	wtx_message(msg, multiplier ? multiplier : 1);
+	/* Waits for the host to fetch the packet before it, if need be */
+	if (send_packet(msg, sizeof(msg)))
+		run.wtx_ms = millis();
+}
+
 void ccid_keepalive(void)
 {
-	ui_busy(); /* no effect while a confirmation is shown */
-	uint8_t msg[CCID_HEADER] = {
-		RDR_DATA_BLOCK, 0, 0, 0, 0, 0, run.seq,
-		CMD_TIME_EXTENSION | ICC_ACTIVE,
-		1, /* one more block waiting time */
-		0,
-	};
+	uint8_t msg[CCID_HEADER];
 	uint8_t slot, seq;
 	uint32_t now;
 
+	ui_busy(); /* no effect while a confirmation is shown */
 	if (!run.active)
 		return;
 
@@ -762,6 +809,7 @@ void ccid_keepalive(void)
 	if ((uint32_t)(now - run.wtx_ms) < CCID_WTX_MS)
 		return;
 	/* Skipped if the host has not fetched the previous one yet */
+	wtx_message(msg, 1);
 	if (usb_ccid_write(msg, sizeof(msg)))
 		run.wtx_ms = now;
 }

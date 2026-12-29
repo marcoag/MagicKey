@@ -50,10 +50,17 @@
 #define RSA_PUBEXP 65537
 
 /*
+ * A private key operation cannot be interrupted and is estimated at up
+ * to 2.5 s on the chip, which nobody has measured. The host is asked for
+ * this many block waiting times (11.4 s each) right before it.
+ */
+#define RSA_OP_WTX 2
+
+/*
  * Overwrites the stack below the caller. wipe_stack() of the core covers
- * 3K, which is what P-256 with SHA-256 needs; RSA key generation with the
- * random number generator below it, and ECDSA with SHA-512, go deeper
- * (tools/openpgp/stackdepth.py: just under 5K).
+ * 4K; RSA key generation with the random number generator below it goes
+ * deeper (tools/openpgp/stackdepth.py: just under 5K). A fixed frame, not
+ * wipe_stack_bytes(), so that the compiler can report its size.
  */
 #define STACK_WIPE_BYTES 5120
 
@@ -157,7 +164,7 @@ static void keygen_rng_init(const br_prng_class **ctx, const void *params,
 static void keygen_rng_generate(const br_prng_class **ctx, void *out,
 		size_t len)
 {
-	openpgp_keepalive();
+	ccid_keepalive();
 	rng_bytes(out, len);
 }
 
@@ -405,7 +412,7 @@ static uint16_t rsa_sign(int slot, const uint8_t *in, uint16_t len,
 	memcpy(em + RSA_LEN - len, in, len);
 
 	memcpy(out, em, RSA_LEN);
-	openpgp_keepalive_now();
+	ccid_extend(RSA_OP_WTX);
 	ok = br_rsa_i31_private(out, &sk);
 	memcpy(check, out, RSA_LEN);
 	ok &= br_rsa_i31_public(check, RSA_LEN, &pk);
@@ -467,7 +474,7 @@ static uint16_t rsa_decipher(const uint8_t *in, uint16_t len, uint8_t *out,
 		goto out;
 
 	memcpy(out, in + 1, RSA_LEN);
-	openpgp_keepalive_now();
+	ccid_extend(RSA_OP_WTX);
 	if (!br_rsa_i31_private(out, &sk)) {
 		sw = SW_WRONG_DATA;
 		goto out;

@@ -81,6 +81,10 @@ typedef struct {
  * count in *resp_len and returns the status word. The CLA bits for
  * chaining are already removed. It may block (ui_confirm() with
  * ccid_keepalive as idle callback, crypto).
+ *
+ * The command, cmd->data included, is only valid during the call: the
+ * dispatcher overwrites it afterwards, and the response buffer once the
+ * response has been fetched.
  */
 typedef struct {
 	const uint8_t *aid;
@@ -92,9 +96,10 @@ typedef struct {
 } applet_t;
 
 /*
- * The applets. A feature defines its object in its own directory; the
- * dispatcher refers to them as weak symbols and skips the ones that are
- * not linked.
+ * The applets, in the order in which a partial name is matched: oath,
+ * openpgp, piv, otp. A feature defines its object in its own directory;
+ * the dispatcher refers to them as weak symbols and skips the ones that
+ * are not linked.
  */
 extern const applet_t applet_oath;
 extern const applet_t applet_openpgp;
@@ -118,6 +123,18 @@ void ccid_task(void);
  * is in progress, that is outside process() of an applet.
  */
 void ccid_keepalive(void);
+
+/*
+ * Sends one time extension request at once, whenever the last one went
+ * out, and starts the second of ccid_keepalive() anew. The host then
+ * waits multiplier block waiting times (11.4 s each, see the answer to
+ * reset) from that moment; 0 counts as 1. For the moment before a
+ * computation that cannot call ccid_keepalive() for longer than one
+ * waiting time may take. Waits up to CCID_SEND_TIMEOUT_MS for the host to
+ * fetch the request. Does not look for an abort. Does nothing outside
+ * process() of an applet.
+ */
+void ccid_extend(uint8_t multiplier);
 
 /* The linked applets: their number, and the i-th of them (NULL if none). */
 int ccid_applet_count(void);

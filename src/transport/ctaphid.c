@@ -8,6 +8,7 @@
 #include "core/time.h"
 #include "core/ui.h"
 #include "core/ui_ext.h"
+#include "core/wipe.h"
 #include "transport/ctaphid.h"
 #include "usb/usb.h"
 
@@ -277,6 +278,8 @@ static void execute(void)
 		n = ctap2_handle_cbor(req_buf, len, resp_buf, sizeof(resp_buf));
 
 	run.active = false;
+	/* The request has been dealt with; it may have held secrets */
+	wipe(req_buf, len);
 
 	if (run.resync)
 		send_init_response(cid, run.nonce);

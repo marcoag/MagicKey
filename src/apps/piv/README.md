@@ -21,5 +21,5 @@ the limits and how to test. Host-tested only; nothing has run on a badge.
 - Store records: owner `STORE_OWNER_PIV`; 0x00 configuration, 0x01 PIN,
   0x02 PUK, 0x03 object directory, 0x10 to 0x27 keys, 0x40 to 0xB7 object
   content. At most about 24.5K.
-- Static RAM: 32 bytes. Stack: up to 6.7K (RSA key generation).
+- Static RAM: 28 bytes. Stack: up to 6.7K (RSA key generation).
 - Tests: `tests/host/test_piv.c`.

@@ -42,13 +42,11 @@
 #define KEY_REC_MAX RSA_REC
 
 /*
- * How old the last sign of life to the host may be when a step starts
- * that cannot be interrupted, see piv_keepalive_before(): a private key
- * operation (two exponentiations), one exponentiation of the key
- * generation.
+ * A private key operation cannot be interrupted and is estimated at up
+ * to 3 s on the chip, which nobody has measured. The host is asked for
+ * this many block waiting times (11.4 s each) right before it.
  */
-#define RSA_OP_FRESH_MS 100
-#define RSA_GEN_FRESH_MS 900
+#define RSA_OP_WTX 2
 
 static const uint8_t retired_first = 0x82;
 
@@ -212,8 +210,7 @@ static void gen_rng_init(const br_prng_class **ctx, const void *params,
 
 static void gen_rng_generate(const br_prng_class **ctx, void *out, size_t len)
 {
-	piv_keepalive_before(RSA_GEN_FRESH_MS);
-	piv_keepalive();
+	ccid_keepalive();
 	rng_bytes(out, len);
 }
 
@@ -349,9 +346,9 @@ static bool rsa_consistent(uint8_t *rec)
 	for (size_t i = 0; i < sizeof(x); i++)
 		x[i] = (uint8_t)(i * 7 + 1) & 0x7f;
 	rsa_private_key(rec, &sk);
-	piv_keepalive_before(RSA_OP_FRESH_MS);
+	ccid_extend(RSA_OP_WTX);
 	ok = br_rsa_i31_private(x, &sk) == 1;
-	piv_keepalive();
+	ccid_keepalive();
 	ok = ok && br_rsa_i31_public(x, sizeof(x), &pk) == 1;
 	for (size_t i = 0; ok && i < sizeof(x); i++)
 		ok = x[i] == ((uint8_t)(i * 7 + 1) & 0x7f);
@@ -519,7 +516,7 @@ uint16_t piv_key_auth(int idx, uint8_t ref, uint8_t alg,
 		/* 7C 82 01 04 82 82 01 00, then the result */
 		memcpy(resp + 8, in, RSA_LEN);
 		rsa_private_key(rec, &sk);
-		piv_keepalive_before(RSA_OP_FRESH_MS);
+		ccid_extend(RSA_OP_WTX);
 		if (br_rsa_i31_private(resp + 8, &sk) != 1) {
 			wipe(resp + 8, RSA_LEN);
 			goto out;

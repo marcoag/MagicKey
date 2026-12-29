@@ -16,23 +16,31 @@ Contents:
 8. [Adding a feature](#8-adding-a-feature)
 9. [Host tests](#9-host-tests)
 10. [Build](#10-build)
-11. [What is a placeholder](#11-what-is-a-placeholder)
+11. [What is still open](#11-what-is-still-open)
+
+This document says how the parts fit together. What each part does in
+detail is in a document of its own, named in the module map; where one of
+those is more precise than the text here, it is the one to follow.
 
 ## 1. Module map
 
 ```
 Makefile                 cross build, host tests
 src/main.c               boot and main loop (target only)
-src/board/               hardware (target only, except flash.h)
+src/board/               hardware (target only, except flash.h)   docs/ui.md
     board.c/h            clock and start of the drivers below
     leddrv.c/h           charlieplexed 11x44 LED matrix
     fb.c/h, font*.c      framebuffer, text and bitmap drawing
+    glyphs.c/h           bitmaps, generated from assets/glyphs.txt
+    logo.c/h             boot animation
     button.c/h           KEY1/KEY2 debouncing and events, board flags
     tick.c/h             TMR0: display refresh, millis(), button scan
     flash.c, flash.h     access to the flash regions of the store
-    power.c/h            power off, battery, charger
-    rng.c                rng_bytes()            (insecure placeholder)
-    ui.c                 ui_confirm() and friends on display and buttons
+    power.c/h            power off, reset, boot loader, battery, charger
+    rng.c                noise sources, rng_init(), rng_bytes()
+                                                          docs/RNG.md
+    ui.c, ui_board.h     the screens: ui_confirm() and friends
+    menu.c/h             the menu on the badge
     startup_CH583.S      vector table and reset code
     link.ld              linker script
 src/usb/                 USB device
@@ -41,23 +49,36 @@ src/usb/                 USB device
     usb.h                packet interface for the transports (portable)
     dev.c                hardware, interrupt, endpoints, queues (target)
     ctrl.c               control requests (target)
-src/core/                services (portable)
+src/core/                services (portable)                docs/core.md
     time.h, clock.c      millis(), delay_ms(), wall clock
     rng.h                random numbers
+    drbg.c/h             generator, health tests, seed file  docs/RNG.md
     crypto_rng.c/h       BearSSL PRNG on top of rng_bytes()
-    store.c/h            persistent records            (RAM placeholder)
+    store.c/h            persistent records in flash
     counter.c/h          persistent counter
-    ui.h                 user interface
-    app.c/h              init and tick hooks of the features
+    fidokey.c/h          credentials and attestation of U2F and FIDO2
+    pin.c/h              PIN objects with retry counters
+    wipe.c/h             wiping memory and stack, constant-time compare
+    ui.h, ui_ext.h       user interface                       docs/ui.md
+    app.c/h              hooks of the features into the main loop
 src/transport/           protocols on top of the USB interfaces (portable)
-    ctaphid.c/h          FIDO HID transport                       (stub)
-    ccid.c/h             CCID and ISO 7816-4 applet dispatcher    (stub)
-    kbd.c/h              typing on the keyboard interface         (stub)
+                                                       docs/transport.md
+    ctaphid.c/h          FIDO HID transport
+    ccid.c/h             CCID and ISO 7816-4 applet dispatcher
+    kbd.c/h              typing on the keyboard interface
 src/apps/                the features, one directory each (portable)
-    u2f/ fido2/ otp/ oath/ openpgp/ piv/
+    u2f/                 FIDO U2F                             docs/u2f.md
+    fido2/               FIDO2 (being written)
+    otp/                 typed one-time and static passwords  docs/otp.md
+    oath/                TOTP and HOTP, codes on the display docs/oath.md
+    openpgp/             OpenPGP card                     docs/openpgp.md
+    piv/                 PIV card                             docs/piv.md
 third_party/bearssl/     BearSSL (MIT)
 third_party/wch/         WCH peripheral library, without Bluetooth
 tests/host/              host unit tests and mocks
+tools/                   scripts for the host: bitmaps and previews of the
+                         display, and one directory per feature
+assets/                  the bitmaps as text, pictures of the screens
 ```
 
 Dependencies go downwards only:
@@ -103,8 +124,8 @@ there is no `malloc()` in it, and features must not introduce one.
    `#include "bearssl.h"`.
 4. **Names.** Everything a feature exports starts with its name: `u2f_`,
    `fido2_`, `otp_`, `oath_`, `openpgp_`, `piv_` (and `applet_oath`,
-   `applet_openpgp`, `applet_piv`). Everything else in a feature is
-   `static`.
+   `applet_openpgp`, `applet_piv`, `applet_otp`). Everything else in a
+   feature is `static`.
 5. **Store records** belong to the module named in the high byte of the id.
    A module reads and writes only its own records.
 6. **Crypto** is BearSSL, called directly. No wrapper layer, no second
@@ -124,21 +145,26 @@ there is no `malloc()` in it, and features must not introduce one.
 
 ```
 board_init()            clock 60 MHz, display, buttons, tick
-ui_show("MAGICKEY")    boot text, replaced by ui_idle() after 4 s
+ui_init(); ui_boot()    boot animation, played by ui_tick() below
 store_init()
 usb_init()
 ctaphid_init(); ccid_init(); kbd_init()
-app_init_all()          <name>_init() of every linked feature
+app_init_all()          rng_init(), then <name>_init() of every linked
+                        feature
 loop forever:
     ctaphid_task()      FIDO HID reports  -> u2f_handle_apdu(),
                                              ctap2_handle_cbor()
     ccid_task()         CCID packets      -> applet process()
     kbd_task()
     app_tick_all()      <name>_tick() of every linked feature
-    buttons             long press on the idle screen
+    buttons             menu_task(): both buttons held open the menu,
+                        which gets the buttons while it is open;
+                        otherwise a short press of KEY2 on the idle
+                        screen or over a code -> app_show_next()
+                        and a long press on the idle screen
                                           -> otp_button_event()
     clock_tick()
-    ui_tick()           scrolling
+    ui_tick()           animation, scrolling
 ```
 
 The loop is cooperative. Every function in it returns quickly when there is
@@ -151,22 +177,25 @@ when the queues are full), and no other `ui_confirm()` can start.
 
 A feature that computes for long keeps the host informed: on the FIDO
 interface by calling `ctaphid_keepalive()`, on CCID by calling
-`ccid_keepalive()`, every 100 ms or more often. `ui_confirm()` does this
+`ccid_keepalive()`, every 100 ms or more often, or `ccid_extend()` once
+before a computation that cannot call anything. `ui_confirm()` does this
 through its idle callback.
 
 Interrupts do the minimum:
 
 | Interrupt | Rate | Does |
 |-----------|------|------|
-| TMR0 (`src/board/tick.c`) | 4 kHz | refreshes the display from `fb[]`; every 4th call counts a millisecond; every 20 ms scans and debounces the buttons |
-| USB (`src/usb/dev.c`) | per packet | control requests; copies received packets into the queues; marks sent packets as done |
+| TMR0 (`src/board/tick.c`) | 4 kHz | refreshes the display from `fb[]`; every 4th call counts a millisecond; every 20 ms scans and debounces the buttons, and tells the random number generator of an edge (`rng_event()`) |
+| USB (`src/usb/dev.c`) | per packet | control requests; copies received packets into the queues, and tells the random number generator (`rng_event()`); marks sent packets as done |
 
 No other timer is in use: TMR1 to TMR3 and SysTick are free. The
 millisecond count is derived from the display timer, so the two cannot
 drift or collide.
 
 Nothing else runs in interrupt context. Functions of `usb/usb.h`, the store
-and the UI are for the main loop only.
+and the UI are for the main loop only. The flash routines switch
+interrupts off while they write or erase: `millis()` stands still for that
+time, the display is not refreshed and USB packets wait (`docs/core.md`).
 
 ## 4. USB device
 
@@ -289,24 +318,30 @@ store writes there.
 
 | Part | Size now | Notes |
 |------|----------|-------|
-| `.highcode` | about 1.9K | vector table and the code that must run from RAM: interrupt entries, clock setup, the flash routines of the WCH library |
-| `.data` + `.bss` | about 5.7K | of which 4K are the RAM placeholder of the store |
-| stack | the rest, about 25K | grows down from the end of RAM; there is no heap |
+| `.highcode` | about 2.8K | vector table and the code that must run from RAM: interrupt entries, clock setup, the flash routines of the WCH library |
+| `.data` + `.bss` | about 10.6K | see below |
+| stack | the rest, about 19.4K | grows down from the end of RAM; there is no heap |
 
-RAM that the stubs do not allocate yet but that is part of the plan:
+(K is 1000 bytes here, of 32768; the figures are those of the default
+build with the five features that are merged.) The largest static data:
 
 | Buffer | Size |
 |--------|------|
 | CTAPHID request and response, 2 x `CTAPHID_MAX_MESSAGE` | 2400 |
 | CCID message, `USB_CCID_MAX_MESSAGE` | 2067 |
-| CCID response, `CCID_RESP_MAX` + 2 | 2050 |
+| CCID response, `CCID_RESP_MAX` | 2048 |
+| store: index, block table, buffers | about 1900 |
+| USB endpoint buffers and receive queues | about 1100 |
+| random number generator | about 150 |
+| the five features together | about 150 |
 
-With these, and without the 4K placeholder of the store, about 19K remain
-for the stack and for the static data of the features. The stack needs room
-for BearSSL: an RSA operation with the `i31` code puts about 2.3K on it
-(for keys of up to 4096 bits), P-256 operations well under 2K. Plan with at
-least 8K of stack and keep large buffers `static`, not on the stack. A
-feature should state the static RAM it adds in its README.
+The stack needs room for BearSSL: an RSA operation with the `i31` code
+puts about 2.5K on it (for keys of up to 4096 bits), a P-256 signature up
+to 2.8K, and the paths that wipe the stack afterwards are 4K to 5K deeper
+than their caller. The deepest path that has been added up is about 6.9K
+(`docs/openpgp.md`; `docs/piv.md` and `docs/core.md` have the others).
+Plan with at least 8K of stack and keep large buffers `static`, not on the
+stack. A feature states the static RAM it adds in its README.
 
 ## 6. Core services
 
@@ -336,12 +371,24 @@ void clock_tick(void);
 
 ```c
 void rng_bytes(uint8_t *buf, size_t len);
+void rng_init(void);
+void rng_event(uint32_t value);
 ```
 
-Fills `buf` with `len` random bytes fit for keys and nonces. Cannot fail.
-**The target implementation (`src/board/rng.c`) is an insecure
-placeholder**: a small generator seeded from the chip id and the uptime.
-The host version reads `/dev/urandom`.
+`rng_bytes()` fills `buf` with `len` random bytes for keys and nonces. It
+returns no error: if the generator has nothing to seed from, the call does
+not return, the display shows `RNG ERR` and the firmware stops. On the
+badge it is an HMAC-DRBG (`src/core/drbg.c`) seeded by `src/board/rng.c`
+from the analog noise the chip offers and from a seed file in the store.
+**The chip has no hardware random number generator, and how much entropy
+the sources deliver has not been measured**; `docs/RNG.md` says what they
+are and when the generator refuses. A call takes a millisecond or two and
+may write the store. The host version reads `/dev/urandom`.
+
+`rng_init()` collects noise and seeds the generator (a few hundred
+milliseconds; `app_init_all()` calls it). `rng_event()` takes a time
+stamp of something that happens at a moment nobody outside knows; the
+button scan and the USB interrupt call it.
 
 ### Crypto: BearSSL and `src/core/crypto_rng.h`
 
@@ -421,13 +468,17 @@ byte is the owner's business (256 records per owner). A record holds 0 to
 - `store_wipe()`: removes all records of all modules and overwrites their
   content. This is the factory reset.
 
-The store may take tens of milliseconds for a write once it is on flash
-(erasing a block). It is not to be called from interrupt handlers.
+The store may take tens of milliseconds for a write (erasing a block),
+with interrupts off for the time. It is not to be called from interrupt
+handlers.
 
-**The implementation is a placeholder** that keeps the records in 4K of RAM
-(`STORE_RAM_SIZE`; 64K in host tests) and loses them at reset. The real
-one replaces `store.c`, keeps this interface and its tests, and uses the
-flash regions of section 5 through `src/board/flash.h`:
+The records are kept in the two flash regions of section 5 as a log of 24
+blocks, with atomic replacement, garbage collection and wear levelling;
+replaced and deleted content is overwritten in flash. At most 256
+records; id 0xffff is reserved. **The flash is not encrypted: whoever can
+read it has every secret.** `docs/core.md` has the layout, the
+guarantees, the limits and what has not been verified on the chip. The
+store reaches the flash through `src/board/flash.h`:
 
 ```c
 typedef enum { FLASH_AREA_DATA, FLASH_AREA_CODE, FLASH_AREA_COUNT } flash_area_t;
@@ -457,12 +508,20 @@ uint32_t counter_next(void);
 
 One global counter for everything that needs a signature counter. Returns
 1 on the first call ever and a strictly larger value on each later call,
-across resets as far as the store is persistent. The new value is stored
-before it is returned. Returns 0 if it could not be stored or the counter
-is exhausted; the caller must then fail its operation and not use the
-value. The counter lives in the store record `STORE_ID_COUNTER`
-(`STORE_ID(STORE_OWNER_CORE, 0x01)`), 4 bytes little-endian, and starts
-again at 1 after `store_wipe()`.
+across resets. Returns 0 if it could not be stored or the counter is
+exhausted; the caller must then fail its operation and not use the value.
+The store record `STORE_ID_COUNTER` (`STORE_ID(STORE_OWNER_CORE, 0x01)`,
+4 bytes little-endian) holds the highest value that may have been handed
+out; it is moved ahead 32 values at a time, before the first of them is
+returned, so a reset makes the counter jump by up to 32 and never go
+back. It starts again at 1 after `store_wipe()`.
+
+### FIDO keys, PINs, wiping: `src/core/fidokey.h`, `pin.h`, `wipe.h`
+
+Shared by several features and described in `docs/core.md`: the
+credentials and the attestation key of U2F and FIDO2 (`fidokey_*`), PIN
+objects with retry counters for the applets (`pin_*`), and `wipe()`,
+`equal_ct()`, `wipe_stack()` and `wipe_stack_bytes()`.
 
 ### User interface: `src/core/ui.h`
 
@@ -508,6 +567,12 @@ originally planned interface: without the first a CTAP2 cancel could not
 end a confirmation early, the second is the condition for the OTP button,
 the third drives the scrolling without a timer of its own.
 
+`src/core/ui_ext.h` adds `ui_show_code()` (a numeric code, large, with a
+bar for its validity), `ui_code_shown()` and `ui_busy()` (a mark that
+shows the badge is working). They, the screens, the buttons and the menu
+are described in `docs/ui.md`, which also says where the behaviour is
+more precise than the list above.
+
 Features do not draw on the display or read buttons themselves.
 `src/board/fb.h` (framebuffer, `fb_draw_text()`, `fb_scroll_text()`,
 `fb_draw_xbm()`) and `src/board/button.h` (`btn_take_down()`,
@@ -526,6 +591,9 @@ void piv_init(void);      void piv_tick(void);
 
 void app_init_all(void);
 void app_tick_all(void);
+
+bool app_show_active(void);
+void app_show_next(void);
 ```
 
 All twelve hooks are optional. A feature that defines `<name>_init()` gets
@@ -534,7 +602,13 @@ transports are initialised. A feature that defines `<name>_tick()` gets it
 called on every pass of the main loop; it must return quickly. The order
 is u2f, fido2, otp, oath, openpgp, piv. `app_init_all()` and
 `app_tick_all()` are what the main loop calls; they refer to the hooks as
-weak symbols and skip the ones that are not linked.
+weak symbols and skip the ones that are not linked. On the badge
+`app_init_all()` first seeds the random number generator (`rng_init()`).
+
+`app_show_next()` and `app_show_active()` are for the short press of KEY2:
+they call `oath_show_next()` and `oath_show_active()` of the OATH feature
+(`docs/oath.md`), again through weak references. Without the feature the
+first does nothing and the second is false.
 
 ## 7. Transports and feature hooks
 
@@ -572,10 +646,11 @@ void ctaphid_keepalive_processing(void);
 bool ctaphid_cancelled(void);
 ```
 
-The transport (to be written in `ctaphid.c`) implements the CTAPHID
-framing on the FIDO interface: INIT, PING, MSG, CBOR, CANCEL, KEEPALIVE,
-WINK, ERROR, channel allocation, the transaction timeout and the busy
-answer for other channels.
+The transport implements the CTAPHID framing on the FIDO interface: INIT,
+PING, MSG, CBOR, CANCEL, KEEPALIVE, WINK, ERROR, channel allocation, the
+transaction timeout and the busy answer for other channels.
+`docs/transport.md` has the details for this and the other two
+transports.
 
 Messages are limited to **1200 bytes** (`CTAPHID_MAX_MESSAGE`) in both
 directions instead of the 7609 bytes the protocol allows. A longer request
@@ -596,20 +671,25 @@ Hooks, implemented by the features:
 For both: called from the main loop, may block. `req` and `resp` do not
 overlap. `req_len` and `resp_max` are at most `CTAPHID_MAX_MESSAGE`. A
 return value of 0 is a bug in the hook; the transport answers it with a
-CTAPHID error.
+CTAPHID error. `req` is valid during the call only: the transport
+overwrites the request afterwards.
 
 Services for the features:
 
 - `ctaphid_capabilities`: the capability flags of the INIT response.
   `ctaphid_init()` derives them from the hooks that are linked:
   `CTAPHID_CAP_CBOR` if a feature defines `ctap2_handle_cbor()`,
-  `CTAPHID_CAP_NMSG` if no feature defines `u2f_handle_apdu()`. This part
-  works already. A feature may change the flags in its `_init()` hook.
+  `CTAPHID_CAP_NMSG` if no feature defines `u2f_handle_apdu()`; and
+  always `CTAPHID_CAP_WINK`. A feature may change the flags in its
+  `_init()` hook.
 - `ctaphid_keepalive(status)`: sends a KEEPALIVE with the given status on
-  the channel of the request in progress, at most once every 100 ms
-  however often it is called, and looks at incoming reports for a CANCEL
-  of that request, on which it calls `ui_cancel()`. Does nothing when no
-  request is in progress. To be called regularly from long computations.
+  the channel of the request in progress, at once on the first call and
+  when the status changes, otherwise at most once every 100 ms however
+  often it is called, and looks at incoming reports for a CANCEL of that
+  request, on which it calls `ui_cancel()`. Does nothing when no request
+  is in progress. To be called regularly from long computations. While a
+  MSG (U2F) is handled it is only safe if `CTAPHID_CAP_CBOR` is
+  announced, see `docs/transport.md`.
 - `ctaphid_keepalive_upneeded()`, `ctaphid_keepalive_processing()`: the
   same with a fixed status, to pass to `ui_confirm()` as idle callback:
   `ui_confirm("LOGIN?", 30000, ctaphid_keepalive_upneeded)`.
@@ -644,24 +724,26 @@ typedef struct {
 extern const applet_t applet_oath;
 extern const applet_t applet_openpgp;
 extern const applet_t applet_piv;
+extern const applet_t applet_otp;
 
 void ccid_init(void);
 void ccid_task(void);
 void ccid_keepalive(void);
+void ccid_extend(uint8_t multiplier);
 
 int ccid_applet_count(void);
 const applet_t *ccid_applet_get(int i);
 const applet_t *ccid_applet_find(const uint8_t *aid, uint8_t aid_len);
 ```
 
-The transport (to be written in `ccid.c`) implements:
+The transport implements:
 
-- CCID: PC_to_RDR_IccPowerOn, IccPowerOff, GetSlotStatus and XfrBlock, on
-  one slot with the card always present. The exchange is at **APDU level
-  with extended length**, as announced in the class descriptor: one
-  XfrBlock carries one complete command APDU, short or extended, and the
-  answer one complete response APDU. Other messages are answered as not
-  supported.
+- CCID: PC_to_RDR_IccPowerOn, IccPowerOff, GetSlotStatus, XfrBlock, the
+  parameter messages and Abort, on one slot with the card always present.
+  The exchange is at **APDU level with extended length**, as announced in
+  the class descriptor: one XfrBlock carries one complete command APDU,
+  short or extended, and the answer one complete response APDU. Other
+  messages are answered as not supported.
 - The ISO 7816-4 dispatcher. SELECT by AID (INS 0xA4, P1 0x04) selects the
   applet whose AID is a prefix of, or equal to, the requested one
   (`ccid_applet_find()`). Command chaining (CLA bit 0x10) is resolved
@@ -687,7 +769,9 @@ The applet interface:
   at most 65536. The applet writes up to `resp_max` (`CCID_RESP_MAX`,
   2048) bytes of response data to `resp`, sets `*resp_len` and returns the
   status word (`SW_OK` 0x9000 and others in `ccid.h`). `cmd->data` and
-  `resp` do not overlap. It may block; while it waits for the user it
+  `resp` do not overlap, and both are valid during the call only: the
+  dispatcher overwrites the command afterwards and the response once the
+  host has fetched it. It may block; while it waits for the user it
   passes `ccid_keepalive` to `ui_confirm()` as the idle callback.
 - With no applet selected, and for a SELECT with an unknown AID, the
   dispatcher answers itself (6A82 for the unknown AID).
@@ -704,14 +788,18 @@ const applet_t applet_oath = {
 };
 ```
 
-`ccid.c` refers to the three names as weak symbols and skips the ones that
-are not linked. This part works already: `ccid_applet_count()`,
-`ccid_applet_get()` (the i-th linked applet or NULL) and
+`ccid.c` refers to the four names as weak symbols and skips the ones that
+are not linked: `ccid_applet_count()`, `ccid_applet_get()` (the i-th
+linked applet or NULL, in the order oath, openpgp, piv, otp) and
 `ccid_applet_find()`.
 
 - `ccid_keepalive()`: asks the host for more time for the command in
-  progress (a time extension), at most once per second however often it is
-  called. Does nothing when no command is in progress.
+  progress (a time extension, good for 11.4 s), at most once per second
+  however often it is called. Does nothing when no command is in
+  progress.
+- `ccid_extend(multiplier)`: sends one time extension at once, for that
+  many times 11.4 s. For the moment before a computation that cannot be
+  interrupted, such as an RSA private key operation.
 
 ### Keyboard: `src/transport/kbd.h`
 
@@ -721,18 +809,22 @@ are not linked. This part works already: `ccid_applet_count()`,
 void kbd_init(void);
 void kbd_task(void);
 bool kbd_ready(void);
-void kbd_type(const char *ascii);
+bool kbd_type(const char *ascii);
+bool kbd_send_keys(const uint8_t *usage, const uint8_t *mods, size_t n);
 
 void otp_button_event(uint8_t slot);
 ```
 
 - `kbd_ready()`: true if the device is configured and no report waits to
-  be sent. Works already.
+  be sent.
 - `kbd_type()`: types the string as key presses of a keyboard with US
   layout: printable ASCII, `'\n'` (Enter) and `'\t'` (Tab); other
   characters are skipped. Blocks until everything has been sent. Gives up
   without typing the rest if the host does not fetch a report within
-  `KBD_REPORT_TIMEOUT_MS`.
+  `KBD_REPORT_TIMEOUT_MS`. Returns true only if the host has fetched
+  everything, the release of the last key included.
+- `kbd_send_keys()`: the same for raw key codes with modifiers,
+  independent of a layout.
 - `otp_button_event()` is the hook of the OTP feature: the main loop calls
   it on a long press (0.5 s) of KEY1 (`slot` 1) or KEY2 (`slot` 2) while
   the idle screen is shown. Weak default: does nothing.
@@ -747,7 +839,7 @@ Take OATH as the example.
    `const applet_t applet_oath = { ... };` and, if needed,
    `void oath_init(void)` and `void oath_tick(void)`. For the other
    features: `u2f_handle_apdu()`, `ctap2_handle_cbor()`,
-   `otp_button_event()`, `applet_openpgp`, `applet_piv`.
+   `otp_button_event()`, `applet_otp`, `applet_openpgp`, `applet_piv`.
 3. Use only: `core/*.h`, `transport/*.h`, `bearssl.h`, the C library
    (newlib-nano: `string.h`, `stdint.h` and the like; no `printf`, no
    `malloc`).
@@ -809,10 +901,15 @@ The mocks (`tests/host/mock.h`):
 | USB | packet queues in both directions; the test plays the host | `mock_usb_host_fido_send()`, `mock_usb_host_fido_recv()`, `mock_usb_host_ccid_send()`, `mock_usb_host_ccid_recv()`, `mock_usb_host_ccid_recv_notify()`, `mock_usb_host_ccid_abort()`, `mock_usb_host_kbd_recv()`, `mock_usb_host_set_kbd_leds()`, `mock_usb_set_configured()`, `mock_usb_set_tx_busy()` |
 | flash | two RAM areas with flash semantics (erase to 0xFF, writes clear bits) | `mock_flash_erase_count()`, `mock_flash_fail_next()` |
 
+More controls have been added since (power cuts and snapshots of the
+flash, a budget of packets the host takes, the mocks of `core/ui_ext.h`);
+`tests/host/mock.h` and `tests/host/mock_ui_ext.h` list them. The real
+display, button and menu code runs in host tests too, through
+`tests/host/ui_host.h` (`docs/ui.md`).
+
 A test drives a feature the way the firmware does: through its hook
-directly (`u2f_handle_apdu(...)`, `applet_oath.process(...)`), or, once
-the transports exist, by sending packets as the host and calling
-`ctaphid_task()` / `ccid_task()`.
+directly (`u2f_handle_apdu(...)`, `applet_oath.process(...)`), or by
+sending packets as the host and calling `ctaphid_task()` / `ccid_task()`.
 
 A test must not define a function or object that a feature defines, as
 that is a duplicate symbol. The exception is for tests of the platform
@@ -829,6 +926,7 @@ Helpers shared by several test files of one feature go into a header,
 ```sh
 PREFIX=/path/to/riscv-none-embed- make     # build/magickey.bin
 make test                                  # host tests
+make test-tools                            # tests of tools/, needs python3
 make clean
 ```
 
@@ -848,31 +946,32 @@ make clean
   without git. It is written to `build/gen/version.h` as `VERSION` and
   used for the USB serial number string.
 - `BUILD_DIR=dir` puts the output elsewhere, `V=1` shows the commands.
+- `EXTRA_CFLAGS=...` is added to the compiler flags of everything, in the
+  cross build and in the host tests (a `-D` option of a feature,
+  `--coverage`). A change rebuilds what was compiled with the old value.
+- `make test` needs a C compiler and nothing else. `make test-tools` runs
+  every `tools/*/test_*.py` with `python3` and is skipped without it.
 - The interrupt handlers use `__attribute__((interrupt("WCH-Interrupt-fast")))`,
   which only the GCC of the MounRiver toolchain knows.
 
-## 11. What is a placeholder
+## 11. What is still open
+
+**Nothing has run on a badge yet.** Every part named in the module map is
+written and tested on the host against mocks of the hardware, except the
+target-only code (`src/board` apart from the display, button and menu
+logic, `src/usb/dev.c` and `ctrl.c`, `src/main.c`), which has only been
+compiled. The display and button code is taken from the Badge Magic
+firmware with small changes; the USB device code is new. Each module
+document ends with a list of what is not verified on hardware; the README
+has the summary.
+
+What is a stand-in, or undecided:
 
 | Part | State | To do |
 |------|-------|-------|
-| `src/board/rng.c` | insecure placeholder | entropy collection and a DRBG behind `rng_bytes()` |
-| `src/core/store.c` | records in RAM | flash-backed store behind the same interface |
-| `src/transport/ctaphid.c` | stub: drops reports; default hooks and capabilities work | CTAPHID framing |
-| `src/transport/ccid.c` | stub: drops packets; applet lookup works | CCID messages, APDU dispatcher |
-| `src/transport/kbd.c` | stub: `kbd_ready()` works, `kbd_type()` types nothing | typing |
-| `src/apps/*` | empty | the features |
+| `src/apps/fido2` | being written | the FIDO2 feature |
+| USB product ID | the pid.codes test ID | request a PID before any build is distributed |
 | serial number string | firmware version, same on every badge | a per-device value |
-| entering the boot loader | only by the means of the chip (its boot pin PB22, the KEY2 button); the firmware offers no way in | decide whether the firmware should offer one |
-
-Nothing has run on a badge yet. The display and button code is taken from
-the Badge Magic firmware with small changes; the USB device code is new.
-
-## Later additions
-
-The sections above describe the platform as first laid out. Where the modules
-were filled in, their own documents take precedence:
-
-- `docs/core.md`: store, counter, random numbers, `fidokey`, `pin`
-- `docs/RNG.md`: entropy sources and their limits
-- `docs/transport.md`: CTAPHID, CCID and keyboard behaviour
-- `docs/ui.md`: screens, boot animation, menu, `core/ui_ext.h`
+| entropy of the noise sources | assumed, not measured (`docs/RNG.md`) | measure on badges, adjust the health tests |
+| attestation of U2F | a key per badge or one shared in the source (`docs/u2f.md`, `docs/core.md`) | decide before registration is offered to users |
+| read protection of the chip | not set by the firmware, and known to be bypassable | nothing protects the flash; see the warning in the README |

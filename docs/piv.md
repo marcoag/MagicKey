@@ -374,7 +374,7 @@ A typical use (two P-256 keys, two certificates of 600 bytes) takes about
 
 ## 10. RAM, stack and timing
 
-**Static RAM:** 32 bytes (`piv_session`: what is verified, the pending
+**Static RAM:** 28 bytes (`piv_session`: what is verified, the pending
 challenge, the touch cache). No buffers: objects are read into and
 written from the buffers of the transport, keys live on the stack for one
 operation.
@@ -417,16 +417,26 @@ During key generation the display shows `RSA GEN` with the running mark,
 and the host is asked for more time about once per second. It cannot be
 interrupted.
 
-**Time extensions.** The transport asks the host for more time at most
-once per second, and each request is good for 2.9 s. A big number
-operation cannot call anything while it runs, so the applet keeps the
-clock of the transport (`piv_keepalive()`) and, before such a step, waits
-for the next request to be due and sends it (`piv_keepalive_before()`).
-An RSA operation therefore starts up to a second late but has 2.8 s for
-itself, and an exponentiation of the key generation has 2 s. **If the
-chip is slower than that, hosts will time out on RSA**, and the remedy is
-in the transport: a larger multiplier in the time extension of
-`ccid_keepalive()`.
+**Time extensions.** `ccid_keepalive()` asks the host for more time at
+most once per second, and each request is good for one block waiting
+time, 11.4 s (`docs/transport.md`). A big number operation cannot call
+anything while it runs:
+
+- Right before a private key operation (GENERAL AUTHENTICATE with RSA,
+  and the check of a key after import or generation) the applet calls
+  `ccid_extend(2)`, which sends one request at once, whenever the last
+  one went out, and asks for two waiting times, 22.9 s: more than seven
+  times the upper estimate. The applet waits for nothing before it
+  computes.
+- During key generation `ccid_keepalive()` is called before every draw of
+  random numbers. The longest stretch between two calls is one
+  exponentiation of a primality test, about half a private key
+  operation, so the requests are at most about 2.5 s apart.
+
+**If the chip is much slower than estimated, or a host neither honours
+the multiplier nor takes its timeout from the ATR, hosts will time out
+on RSA.** RSA 3072 and 4096 stay refused: a private key operation would
+take an estimated 5 to 24 s without a sign of life.
 
 ## 11. Testing
 
@@ -513,9 +523,10 @@ ykman --reader MagicKey piv info
 In the order of how likely it is to need work:
 
 1. **The time of RSA on the chip and the time extensions** (section 10).
-   If a private key operation takes more than about 2.8 s, or one
-   exponentiation of the key generation more than 2 s, the host gives up.
-   Not measured.
+   If a private key operation takes more than the 22.9 s asked for, or
+   one exponentiation of the key generation more than about 10 s, the
+   host gives up; sooner if it does not honour the multiplier of the
+   request or the waiting time of the ATR. Not measured.
 2. **Interoperability.** No middleware has been run against the applet.
    The commands of the standard follow the text of SP 800-73-4 and what
    OpenSC is known to send; the extensions follow the tools from memory.

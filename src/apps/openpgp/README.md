@@ -29,4 +29,4 @@ Store records, owner `STORE_OWNER_OPENPGP` (0x05):
 | 0x18 to 0x1a | signature, decryption, authentication key |
 | 0x20 to 0x25 | three cardholder certificates, two records each |
 
-Static RAM: 8 bytes. No init or tick hook.
+Static RAM: 2 bytes. No init or tick hook.

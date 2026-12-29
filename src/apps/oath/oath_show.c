@@ -230,8 +230,12 @@ void oath_tick(void)
 
 	if (show.mode == MODE_OFF)
 		return;
-	/* Something else took the display and gave it back */
-	if (ui_is_idle()) {
+	/*
+	 * Something else took the display, and gave it back or still has
+	 * it: the code is not drawn over it and not ended with ui_idle().
+	 */
+	if (ui_is_idle() || ((show.mode == MODE_HOST ||
+			show.mode == MODE_CODE) && !ui_code_shown())) {
 		stop();
 		return;
 	}

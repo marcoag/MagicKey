@@ -1,6 +1,8 @@
 #ifndef CORE_APP_H
 #define CORE_APP_H
 
+#include <stdbool.h>
+
 /*
  * Hooks of the features into the main loop.
  *
@@ -34,5 +36,20 @@ void piv_tick(void);
  */
 void app_init_all(void);
 void app_tick_all(void);
+
+/*
+ * Codes on the display without a host, for a short press of KEY2. The
+ * OATH feature provides them by defining
+ *
+ *   bool oath_show_next(void);    shows the next code
+ *   bool oath_show_active(void);  true while one of its screens is up
+ *
+ * which are referred to as weak symbols like the hooks above. The main
+ * loop calls app_show_next() on a short press of KEY2 while the idle
+ * screen is shown or app_show_active() is true. Without the feature
+ * app_show_active() is false and app_show_next() does nothing.
+ */
+bool app_show_active(void);
+void app_show_next(void);
 
 #endif /* CORE_APP_H */

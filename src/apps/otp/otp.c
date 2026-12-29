@@ -140,9 +140,11 @@ static const char *make_code(uint8_t slot, struct otp_slot *s, char *text)
 	}
 }
 
-static void type_code(const struct otp_slot *s, char *text)
+/* Types the text of a slot. False if the host did not take all of it. */
+static bool type_code(const struct otp_slot *s, char *text)
 {
 	size_t len = strlen(text);
+	bool ok = true;
 
 	if (s->type == OTP_TYPE_HOTP && (s->flags & OTP_FLAG_KEYPAD)) {
 		uint8_t keys[8 + 1];
@@ -156,17 +158,17 @@ static void type_code(const struct otp_slot *s, char *text)
 			keys[n++] = KBD_KEY_ENTER;
 		if (s->prefix_len) {
 			text[s->prefix_len] = '\0';
-			kbd_type(text);
+			ok = kbd_type(text);
 		}
-		kbd_send_keys(keys, NULL, n);
+		ok = ok && kbd_send_keys(keys, NULL, n);
 		wipe(keys, sizeof(keys));
-		return;
+		return ok;
 	}
 	if (s->flags & OTP_FLAG_ENTER) {
 		text[len++] = '\n';
 		text[len] = '\0';
 	}
-	kbd_type(text);
+	return kbd_type(text);
 }
 
 void otp_button_event(uint8_t slot)
@@ -196,8 +198,11 @@ void otp_button_event(uint8_t slot)
 	} else {
 		label[4] = '0' + slot;
 		ui_show(label);
-		type_code(&s, text);
-		show(label, OTP_SHOW_MS);
+		/* The counter has moved on also when the typing was given up */
+		if (type_code(&s, text))
+			show(label, OTP_SHOW_MS);
+		else
+			show("NO USB", OTP_ERROR_MS);
 	}
 	wipe(&s, sizeof(s));
 	wipe(text, sizeof(text));

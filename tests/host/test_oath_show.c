@@ -4,6 +4,8 @@
  * directly, as the dispatcher would.
  */
 #include "apps/oath/oath.h"
+#include "core/app.h"
+#include "core/ui_ext.h"
 #include "core/time.h"
 #include "core/ui.h"
 #include "transport/ccid.h"
@@ -278,6 +280,82 @@ TEST(what_is_not_shown)
 	mock_ui_push_answer(UI_YES);
 	CHECK_EQ(calculate("touch", 1), 0x9000);
 	CHECK_STR(mock_ui_text(), "287082");
+}
+
+TEST(host_code_leaves_the_text_of_another_feature_alone)
+{
+	start();
+	CHECK_EQ(put("a", TOTP_SHA1, 6, -1), 0x9000);
+	clock_set(T0 - 20);
+	CHECK_EQ(calculate("a", T0 / 30), 0x9000);
+	run(1000);
+	CHECK_EQ(mock_ui_code_count(), 2);
+	CHECK(ui_code_shown());
+
+	/* Another feature shows a text: no bar over it, and no idle screen */
+	ui_show("OTP 1");
+	run(1000);
+	CHECK_EQ(mock_ui_code_count(), 2);
+	CHECK_STR(mock_ui_text(), "OTP 1");
+	CHECK(!oath_show_active());
+	run(10000);
+	CHECK_EQ(mock_ui_code_count(), 2);
+	CHECK_STR(mock_ui_text(), "OTP 1");
+	CHECK(!ui_is_idle());
+
+	/* Also right when the time of the code is over */
+	ui_idle();
+	clock_set(T0 - 20);
+	CHECK_EQ(calculate("a", T0 / 30), 0x9000);
+	run(7900);
+	CHECK(oath_show_active());
+	ui_show("OTP 2");
+	run(200);
+	CHECK(!oath_show_active());
+	CHECK_STR(mock_ui_text(), "OTP 2");
+	CHECK(!ui_is_idle());
+
+	/* A code of the same digits shown as a text is not our screen */
+	ui_idle();
+	clock_set(T0 - 20);
+	CHECK_EQ(calculate("a", T0 / 30), 0x9000);
+	CHECK_STR(mock_ui_text(), "081804");
+	ui_show("081804");
+	CHECK(!ui_code_shown());
+	run(10000);
+	CHECK(!oath_show_active());
+	CHECK(!ui_is_idle());
+}
+
+TEST(alone_code_leaves_the_text_of_another_feature_alone)
+{
+	start();
+	CHECK_EQ(put("Example:me", TOTP_SHA1, 8, PROP_SHOW), 0x9000);
+	clock_set(T0 - 20);
+	ui_idle();
+	CHECK(oath_show_next());
+	run(1200);
+	CHECK(ui_code_shown());
+	CHECK_STR(mock_ui_text(), "07081804");
+	run(2000);
+
+	ui_show("WINK");
+	/* Across the end of the period and the 30 s of the code */
+	run(40000);
+	CHECK_STR(mock_ui_text(), "WINK");
+	CHECK(!oath_show_active());
+	CHECK(!ui_is_idle());
+
+	/* The button starts over from there once the display is free */
+	ui_idle();
+	app_show_next();
+	CHECK(app_show_active());
+	CHECK_STR(mock_ui_text(), "Example");
+	run(1200);
+	CHECK(ui_code_shown());
+	run(30000);
+	CHECK(ui_is_idle());
+	CHECK(!app_show_active());
 }
 
 TEST(display_taken_by_something_else)

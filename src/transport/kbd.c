@@ -129,22 +129,26 @@ static bool press(uint8_t mods, uint8_t usage)
 	return send_report(mods, usage);
 }
 
-/* Releases the last key and waits until the host has that report. */
-static void finish(void)
+/*
+ * Releases the last key and waits until the host has that report. True
+ * if it has.
+ */
+static bool finish(void)
 {
 	uint32_t start;
 
 	if (down && !send_report(0, 0))
-		return;
+		return false;
 	start = millis();
 	while (usb_kbd_tx_busy()) {
 		if (timed_out(start))
-			return;
+			return false;
 		delay_ms(1);
 	}
+	return usb_configured();
 }
 
-void kbd_send_keys(const uint8_t *usage, const uint8_t *mods, size_t n)
+bool kbd_send_keys(const uint8_t *usage, const uint8_t *mods, size_t n)
 {
 	for (size_t i = 0; i < n; i++) {
 		uint8_t m = mods ? mods[i] : 0;
@@ -152,12 +156,12 @@ void kbd_send_keys(const uint8_t *usage, const uint8_t *mods, size_t n)
 		if (!usage[i] && !m)
 			continue;
 		if (!press(m, usage[i]))
-			return;
+			return false;
 	}
-	finish();
+	return finish();
 }
 
-void kbd_type(const char *ascii)
+bool kbd_type(const char *ascii)
 {
 	for (; *ascii; ascii++) {
 		uint8_t key = key_of(*ascii);
@@ -165,9 +169,9 @@ void kbd_type(const char *ascii)
 		if (!key)
 			continue;
 		if (!press(key & SHIFT ? KBD_MOD_LSHIFT : 0, key & ~SHIFT))
-			return;
+			return false;
 	}
-	finish();
+	return finish();
 }
 
 __attribute__((weak)) void otp_button_event(uint8_t slot)

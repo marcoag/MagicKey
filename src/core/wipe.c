@@ -1,12 +1,18 @@
 #include "core/wipe.h"
 
-/* More than the P-256 code of BearSSL puts on the stack */
-#define WIPE_STACK_BYTES 3072
-
-__attribute__((noinline)) void wipe_stack(void)
+/*
+ * The area is a local variable of a function that is not inlined, so it
+ * lies below the frame of the caller, where the calls the caller made
+ * before had their frames.
+ */
+__attribute__((noinline)) void wipe_stack_bytes(size_t n)
 {
-	volatile uint8_t area[WIPE_STACK_BYTES];
+	uint8_t area[n ? n : 1];
 
-	for (size_t i = 0; i < sizeof(area); i++)
-		area[i] = 0;
+	wipe(area, n);
+}
+
+void wipe_stack(void)
+{
+	wipe_stack_bytes(WIPE_STACK_BYTES);
 }

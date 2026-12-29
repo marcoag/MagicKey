@@ -10,6 +10,7 @@
 
 void mock_usb_reset(void);
 void mock_ui_ext_reset(void);
+void mock_ui_ext_screen_changed(void);
 
 /* Time */
 
@@ -142,12 +143,14 @@ void ui_show(const char *text)
 {
 	copy_text(shown, text);
 	is_idle = false;
+	mock_ui_ext_screen_changed();
 }
 
 void ui_idle(void)
 {
 	shown[0] = '\0';
 	is_idle = true;
+	mock_ui_ext_screen_changed();
 }
 
 bool ui_is_idle(void)

@@ -7,7 +7,6 @@
 #include "core/pin.h"
 #include "core/rng.h"
 #include "core/store.h"
-#include "core/time.h"
 #include "core/ui.h"
 #include "core/wipe.h"
 #include "transport/ccid.h"
@@ -122,7 +121,6 @@ struct fpr_rec {
 static struct {
 	uint8_t verified;
 	uint8_t cert; /* the certificate chosen by SELECT DATA */
-	uint32_t wtx_ms; /* when the host was last asked for more time */
 } ses;
 
 static const uint8_t aid_prefix[] = { 0xd2, 0x76, 0x00, 0x01, 0x24, 0x01 };
@@ -133,27 +131,6 @@ static const uint8_t oid_p256[] = {
 static const uint8_t oid_x25519[] = {
 	0x2b, 0x06, 0x01, 0x04, 0x01, 0x97, 0x55, 0x01, 0x05, 0x01,
 };
-
-/* Keep-alive */
-
-void openpgp_keepalive(void)
-{
-	uint32_t now = millis();
-
-	/* ccid_keepalive() sends under the same condition */
-	if ((uint32_t)(now - ses.wtx_ms) >= CCID_WTX_MS)
-		ses.wtx_ms = now;
-	ccid_keepalive();
-}
-
-void openpgp_keepalive_now(void)
-{
-	while ((uint32_t)(millis() - ses.wtx_ms) < CCID_WTX_MS) {
-		delay_ms(10);
-		ccid_keepalive();
-	}
-	openpgp_keepalive();
-}
 
 /* BER-TLV */
 
@@ -1028,7 +1005,7 @@ static uint16_t touch(const struct openpgp_cfg *cfg, int slot)
 
 	if (cfg->uif[slot] == UIF_OFF)
 		return SW_OK;
-	if (ui_confirm(text[slot], TOUCH_TIMEOUT_MS, openpgp_keepalive) !=
+	if (ui_confirm(text[slot], TOUCH_TIMEOUT_MS, ccid_keepalive) !=
 			UI_YES)
 		return SW_CONDITIONS_NOT_SATISFIED;
 	return SW_OK;
@@ -1138,7 +1115,6 @@ static uint16_t openpgp_process(const apdu_t *cmd, uint8_t *resp,
 	uint16_t sw;
 
 	*resp_len = 0;
-	ses.wtx_ms = millis();
 	if (resp_max < OPENPGP_SCRATCH)
 		return SW_UNKNOWN;
 	if (cmd->cla & 0x0c)

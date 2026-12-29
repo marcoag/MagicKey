@@ -48,7 +48,7 @@ INDIRECT = {
     "key.o:template_walk": ["key.o:rsa_take", "key.o:ec_take"],
     "key.o:rsa_take": [],
     "ui.o:render": [],
-    "ui_confirm": ["openpgp_keepalive"],
+    "ui_confirm": ["ccid_keepalive"],
     "openpgp.o:card_reset": [],
     "openpgp.o:do_value": [],
     "openpgp.o:openpgp_process": [],

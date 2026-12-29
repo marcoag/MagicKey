@@ -196,6 +196,10 @@ A call while a name or a code is up goes on to the next credential. With
 nothing flagged the call does nothing (and ends what is shown). With the
 clock not set it shows `SET CLOCK` for 2 s.
 
+The call comes from the main loop: **a short press of KEY2** (shorter
+than the half second of a long press) while the idle screen is shown, or
+while a name or code of this feature is up, shows the next credential.
+
 A flagged credential that requires touch is never shown without a
 question: the badge asks with its label, and only KEY1 brings the code,
 at once and for the rest of its period only. The next code needs a new
@@ -206,31 +210,36 @@ badge while its clock is set can page through them. That is what the flag
 is for; it has to be set per credential, and with an access code only
 after it was validated.
 
-### The hook that is missing
+### The button
 
-The contract gives features no button on the idle screen: `main.c` takes
-the short presses and drops them (long press is the OTP slot, both
-buttons the menu). `oath_show_next()` and `oath_show_active()` are
-therefore not called by anything yet. Proposed for `buttons_task()` in
-`src/main.c`, in place of `(void)btn_take_press(KEY2);`, with
-`apps/oath/oath.h` or weak declarations of the two functions:
+`buttons_task()` in `src/main.c` does
 
 ```c
-	if (btn_take_press(KEY2) && (ui_is_idle() || oath_show_active()))
-		oath_show_next();
+	if (btn_take_press(KEY2) && (ui_is_idle() || app_show_active()))
+		app_show_next();
 ```
 
-A short press of KEY2 on the idle screen has no other meaning so far, and
-KEY2 is also "next" in the menu.
+`app_show_active()` and `app_show_next()` (`core/app.h`) call
+`oath_show_active()` and `oath_show_next()` through weak references, so
+the main loop includes no header of the feature and a firmware without
+OATH still links; the press then does nothing. KEY2 is also "next" in the
+menu. The long press of KEY2 stays the OTP slot, on the idle screen only.
 
 ### Sharing the display
 
 `oath_tick()` draws the bar once a second and calls `ui_idle()` when the
-time of a code is over. It cannot ask whether its screen is still the one
-on display. It stops when it finds the idle screen (after a `ui_confirm()`
-of anyone), but a text that another feature shows meanwhile, or the menu,
-is replaced at the next second. A query such as `ui_code_shown()` in
-`core/ui_ext.h` would close that gap.
+time of a code is over. Before either it asks `ui_code_shown()`
+(`core/ui_ext.h`): if the code screen is no longer the one on display,
+because another feature shows a text, the menu is open or a question came
+and went, it stops without drawing and without `ui_idle()`, and whatever
+is there stays. `oath_show_active()` is false from then on.
+
+Two gaps remain. While the name of a credential or `SET CLOCK` is up (a
+text, 1.2 s or as long as it scrolls, and 2 s), a text that another
+feature shows in that time is replaced by the code, or by the idle
+screen, when the time of the name is over: texts cannot be told apart.
+And a code screen that another feature put up with `ui_show_code()` would
+be taken for this one; no other feature shows codes so far.
 
 ## Store and RAM
 
@@ -256,8 +265,8 @@ including its challenge, 9 for the session, 40 for the display. No
 `.data`.
 
 Stack: about 2.6K below `ccid_task()` at the deepest point, a SHA-512
-round inside CALCULATE ALL (figures of `-fstack-usage`), and 4.4K while
-`wipe_stack()` clears its 3K afterwards.
+round inside CALCULATE ALL (figures of `-fstack-usage`), and 5.4K while
+`wipe_stack()` clears its 4K afterwards.
 
 ## Testing
 

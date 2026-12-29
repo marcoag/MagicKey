@@ -144,43 +144,9 @@ __attribute__((noinline)) void piv_wipe_stack(void)
 		area[i] = 0;
 }
 
-/*
- * Keeping the host waiting. The transport asks for more time at most
- * once per CCID_WTX_MS, counted from the start of the command, and each
- * request is good for one block waiting time (2.9 s). The big number
- * operations run for a second or more without a chance to call anything,
- * so they must not start just before a request would be due. The applet
- * therefore keeps the same clock as the transport.
- */
-void piv_keepalive(void)
-{
-	uint32_t now = millis();
-
-	ccid_keepalive();
-	if ((uint32_t)(now - piv_session.wtx_ms) >= CCID_WTX_MS)
-		piv_session.wtx_ms = now;
-}
-
-/*
- * To be called before a long step: if the host has last heard from the
- * badge more than fresh_ms ago, waits until the next request is due and
- * sends it, so that the step has a whole waiting time for itself.
- */
-void piv_keepalive_before(uint32_t fresh_ms)
-{
-	if ((uint32_t)(millis() - piv_session.wtx_ms) < fresh_ms)
-		return;
-	while ((uint32_t)(millis() - piv_session.wtx_ms) < CCID_WTX_MS)
-		delay_ms(1);
-	piv_keepalive();
-}
-
 static void session_reset(void)
 {
-	uint32_t wtx_ms = piv_session.wtx_ms;
-
 	wipe(&piv_session, sizeof(piv_session));
-	piv_session.wtx_ms = wtx_ms;
 }
 
 static void pin_cfgs(const struct piv_cfg *cfg, struct pin_cfg *pin,
@@ -296,7 +262,7 @@ bool piv_touch(const char *verb, uint8_t slot, uint8_t policy)
 	text[n] = '\0';
 
 	piv_session.touch_valid = 0;
-	if (ui_confirm(text, PIV_TOUCH_TIMEOUT_MS, piv_keepalive) != UI_YES)
+	if (ui_confirm(text, PIV_TOUCH_TIMEOUT_MS, ccid_keepalive) != UI_YES)
 		return false;
 	piv_session.touch_valid = 1;
 	piv_session.touch_slot = slot;
@@ -1014,7 +980,6 @@ static uint16_t piv_process(const apdu_t *cmd, uint8_t *resp,
 	if (cmd->cla != 0x00)
 		return SW_CLA_NOT_SUPPORTED;
 
-	piv_session.wtx_ms = millis();
 	/* What the previous command set up holds for this command only */
 	piv_session.pin_now = piv_session.pin_fresh;
 	piv_session.pin_fresh = 0;

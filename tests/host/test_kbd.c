@@ -231,7 +231,7 @@ TEST(gives_up_when_the_host_does_not_poll)
 	CHECK(kbd_ready());
 	mock_usb_set_tx_busy(true);
 	CHECK(!kbd_ready());
-	kbd_type("a long text that would take a long time");
+	CHECK(!kbd_type("a long text that would take a long time"));
 	CHECK(millis() >= KBD_REPORT_TIMEOUT_MS);
 	CHECK(millis() < 2 * KBD_REPORT_TIMEOUT_MS);
 	mock_usb_set_tx_busy(false);
@@ -242,9 +242,50 @@ TEST(gives_up_when_the_host_does_not_poll)
 	collect();
 	CHECK_EQ(report_count, 0);
 
-	kbd_type("ok");
+	CHECK(kbd_type("ok"));
 	collect();
 	CHECK_STR(typed(), "ok");
+}
+
+TEST(result_tells_whether_everything_was_sent)
+{
+	static const uint8_t keys[] = { 0x04, 0x05, 0x06 };
+
+	kbd_init();
+	CHECK(kbd_type("abc"));
+	CHECK(kbd_send_keys(keys, NULL, sizeof(keys)));
+	/* Nothing to type is not a failure */
+	CHECK(kbd_type(""));
+	CHECK(kbd_type("\x01\x02"));
+	CHECK(kbd_send_keys(keys, NULL, 0));
+	collect();
+
+	/* The host stops at each report in turn: 3 keys and the release */
+	for (int n = 0; n < 4; n++) {
+		mock_usb_set_tx_busy_after(n);
+		CHECK(!kbd_type("abc"));
+		mock_usb_set_tx_busy(false);
+		kbd_task();
+		collect();
+		mock_usb_set_tx_busy_after(n);
+		CHECK(!kbd_send_keys(keys, NULL, sizeof(keys)));
+		mock_usb_set_tx_busy(false);
+		kbd_task();
+		collect();
+	}
+	/*
+	 * The release was taken as the last report before the host
+	 * stopped, but it has not fetched it: not sent either
+	 */
+	mock_usb_set_tx_busy_after(4);
+	CHECK(!kbd_type("abc"));
+	mock_usb_set_tx_busy(false);
+	collect();
+	CHECK_EQ(report_count, 4);
+	CHECK(report_is(3, 0, 0));
+	CHECK(kbd_type("abc"));
+	collect();
+	CHECK_STR(typed(), "abc");
 }
 
 TEST(key_is_released_later_if_typing_was_given_up)
@@ -254,7 +295,7 @@ TEST(key_is_released_later_if_typing_was_given_up)
 	kbd_init();
 	/* The host takes two reports, "a" and "b" down, and then stops */
 	mock_usb_set_tx_busy_after(2);
-	kbd_type("abc");
+	CHECK(!kbd_type("abc"));
 	CHECK(millis() >= KBD_REPORT_TIMEOUT_MS);
 	collect();
 	CHECK_EQ(report_count, 2);
@@ -283,7 +324,8 @@ TEST(types_nothing_while_not_configured)
 	kbd_init();
 	mock_usb_set_configured(false);
 	CHECK(!kbd_ready());
-	kbd_type("abc");
+	CHECK(!kbd_type("abc"));
+	CHECK(!kbd_send_keys((const uint8_t *)"\x04", NULL, 1));
 	/* Without waiting for the timeout */
 	CHECK_EQ(millis(), 0);
 	kbd_task();

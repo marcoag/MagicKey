@@ -51,6 +51,9 @@ TEST(optional_hooks_are_skipped)
 	app_tick_all();
 	otp_button_event(1);
 	otp_button_event(2);
+	/* No feature with codes for the display */
+	CHECK(!app_show_active());
+	app_show_next();
 }
 
 /* Nothing the host sends is left in the queues */

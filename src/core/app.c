@@ -24,6 +24,10 @@ WEAK_HOOK(oath_tick);
 WEAK_HOOK(openpgp_tick);
 WEAK_HOOK(piv_tick);
 
+/* The stand-alone display of the OATH feature, for the button */
+extern bool oath_show_next(void) __attribute__((weak));
+extern bool oath_show_active(void) __attribute__((weak));
+
 typedef void (*hook_fn)(void);
 
 static void call_all(const hook_fn *hooks, int count)
@@ -55,4 +59,15 @@ void app_tick_all(void)
 	};
 
 	call_all(hooks, sizeof(hooks) / sizeof(hooks[0]));
+}
+
+bool app_show_active(void)
+{
+	return oath_show_active && oath_show_active();
+}
+
+void app_show_next(void)
+{
+	if (oath_show_next)
+		(void)oath_show_next();
 }

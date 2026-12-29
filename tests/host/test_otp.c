@@ -976,6 +976,69 @@ TEST(keyboard_not_ready)
 	CHECK_STR(press(1), rfc_hotp6[0]);
 }
 
+TEST(typing_that_was_given_up_is_reported)
+{
+	otp_init();
+	program_hotp(1, 0, 6, 0);
+	program(2, OTP_TYPE_HOTP, OTP_FLAG_KEYPAD | OTP_FLAG_ENTER, 6, 9,
+			"id", 2, rfc_key, 20);
+
+	/* The host takes two keys and then no more */
+	mock_usb_set_tx_busy_after(2);
+	otp_button_event(1);
+	CHECK_STR(mock_ui_text(), "NO USB");
+	mock_usb_set_tx_busy_after(-1);
+	kbd_task();
+	collect();
+	/* The code is used up all the same */
+	CHECK(slot_counter(1) == 1);
+	/* The text stays as long as the other errors */
+	mock_time_advance(1400);
+	otp_tick();
+	CHECK_STR(mock_ui_text(), "NO USB");
+	mock_time_advance(100);
+	otp_tick();
+	CHECK(ui_is_idle());
+
+	/* It takes everything but does not fetch the release of the last key */
+	mock_usb_set_tx_busy_after(7);
+	otp_button_event(1);
+	CHECK_STR(mock_ui_text(), "NO USB");
+	mock_usb_set_tx_busy_after(-1);
+	collect();
+	CHECK_EQ(report_count, 7);
+
+	/* The two parts of a code on the keypad: the first fails */
+	settle();
+	mock_usb_set_tx_busy_after(1);
+	otp_button_event(2);
+	CHECK_STR(mock_ui_text(), "NO USB");
+	mock_usb_set_tx_busy_after(-1);
+	kbd_task();
+	collect();
+	/* One key and its release: nothing of the second part after it */
+	CHECK_EQ(report_count, 2);
+	CHECK_EQ(reports[0][2], 0x0c);
+	CHECK_EQ(reports[1][2], 0x00);
+	/* The second fails */
+	settle();
+	mock_usb_set_tx_busy_after(5);
+	otp_button_event(2);
+	CHECK_STR(mock_ui_text(), "NO USB");
+	mock_usb_set_tx_busy_after(-1);
+	kbd_task();
+	collect();
+
+	/* And when the host is back */
+	CHECK_STR(press(1), rfc_hotp6[2]);
+	CHECK_STR(mock_ui_text(), "OTP 1");
+	settle();
+	otp_button_event(2);
+	CHECK_STR(mock_ui_text(), "OTP 2");
+	collect();
+	CHECK_EQ(report_count, 11);
+}
+
 TEST(other_slot_numbers_are_ignored)
 {
 	otp_init();

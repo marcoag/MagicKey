@@ -3,8 +3,9 @@
 
 /*
  * Handles on the mocks of core/ui_ext.h. The mock of ui_show_code() shows
- * the digits like ui_show() does, so mock_ui_text() returns them.
- * mock_reset() resets these too.
+ * the digits like ui_show() does, so mock_ui_text() returns them, and
+ * ui_code_shown() is true from then until the next ui_show(), ui_idle()
+ * or ui_confirm(). mock_reset() resets these too.
  */
 
 #include <stdint.h>

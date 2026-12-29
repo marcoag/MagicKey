@@ -5,6 +5,7 @@ TARGET = magickey
 
 # Cross build:   PREFIX=/path/to/riscv-none-embed- make
 # Host tests:    make test
+# Tool tests:    make test-tools (needs python3; not part of "make test")
 # See README.md for the board flags.
 
 ######################################
@@ -40,6 +41,11 @@ endif
 
 OPT = -Os
 BUILD_DIR ?= build
+
+# Added to the compiler flags of everything, firmware and host tests:
+#   make EXTRA_CFLAGS=-DRNG_STRICT=1
+#   make test EXTRA_CFLAGS=--coverage
+EXTRA_CFLAGS ?=
 
 # V=1 shows the full command lines
 ifeq ($(V), 1)
@@ -106,6 +112,7 @@ COMMON_FLAGS = $(MCU) $(OPT) -ffunction-sections -fdata-sections -MMD -MP
 ifeq ($(DEBUG), 1)
 COMMON_FLAGS += -g -gdwarf-2
 endif
+COMMON_FLAGS += $(EXTRA_CFLAGS)
 
 SRC_INCLUDES = -Isrc -I$(GEN_DIR) -I$(BEARSSL_DIR)/inc
 WCH_INCLUDES = -I$(WCH_DIR)/StdPeriphDriver/inc -I$(WCH_DIR)/RVMSIS
@@ -130,30 +137,43 @@ OBJECTS += $(addprefix $(BUILD_DIR)/, $(ASM_SOURCES:.S=.o))
 
 all: $(BUILD_DIR)/$(TARGET).elf $(BUILD_DIR)/$(TARGET).hex $(BUILD_DIR)/$(TARGET).bin
 
-# Rebuild our sources when the board flags change, and the one file that
-# shows the version when the version changes.
+# Rebuild our sources when the board flags change, everything when
+# EXTRA_CFLAGS changes, and the one file that shows the version when the
+# version changes. The flags are kept in files that are only rewritten
+# when their content would differ.
 FLAGS_FILE = $(BUILD_DIR)/.board-flags
+EXTRA_FLAGS_FILE = $(BUILD_DIR)/.extra-flags
 VERSION_FILE = $(GEN_DIR)/version.h
 
+# Writes FLAGS_TEXT of the target to it, quoted for the shell
+keep-flags = printf '%s\n' '$(subst ','\'',$(FLAGS_TEXT))' | cmp -s - $@ || \
+	printf '%s\n' '$(subst ','\'',$(FLAGS_TEXT))' > $@
+
+$(FLAGS_FILE): FLAGS_TEXT = $(BOARD_DEFS) $(OPT) $(DEBUG)
 $(FLAGS_FILE): FORCE
 	@mkdir -p $(dir $@)
-	@echo '$(BOARD_DEFS) $(OPT) $(DEBUG)' | cmp -s - $@ || echo '$(BOARD_DEFS) $(OPT) $(DEBUG)' > $@
+	@$(keep-flags)
+
+$(EXTRA_FLAGS_FILE): FLAGS_TEXT = $(EXTRA_CFLAGS)
+$(EXTRA_FLAGS_FILE): FORCE
+	@mkdir -p $(dir $@)
+	@$(keep-flags)
 
 $(VERSION_FILE): FORCE
 	@mkdir -p $(dir $@)
 	@echo '#define VERSION "$(VERSION)"' | cmp -s - $@ || echo '#define VERSION "$(VERSION)"' > $@
 
-$(BUILD_DIR)/src/%.o: src/%.c Makefile $(FLAGS_FILE) | $(VERSION_FILE)
+$(BUILD_DIR)/src/%.o: src/%.c Makefile $(FLAGS_FILE) $(EXTRA_FLAGS_FILE) | $(VERSION_FILE)
 	@mkdir -p $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) -c $(SRC_CFLAGS) $< -o $@
 
-$(BUILD_DIR)/$(WCH_DIR)/%.o: $(WCH_DIR)/%.c Makefile
+$(BUILD_DIR)/$(WCH_DIR)/%.o: $(WCH_DIR)/%.c Makefile $(EXTRA_FLAGS_FILE)
 	@mkdir -p $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) -c $(WCH_CFLAGS) $< -o $@
 
-$(BUILD_DIR)/$(BEARSSL_DIR)/%.o: $(BEARSSL_DIR)/%.c Makefile
+$(BUILD_DIR)/$(BEARSSL_DIR)/%.o: $(BEARSSL_DIR)/%.c Makefile $(EXTRA_FLAGS_FILE)
 	@mkdir -p $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) -c $(BEARSSL_CFLAGS) $< -o $@
@@ -196,9 +216,10 @@ HOST_SAN := $(shell echo 'int main(void){return 0;}' | \
 HOST_CFLAGS = -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
 	-Werror=implicit-function-declaration -fno-omit-frame-pointer \
 	$(HOST_SAN) -DHOST_TEST=1 -DSTORE_RAM_SIZE=65536 \
-	-Isrc -I$(HOST_DIR)/gen -Itests/host -I$(BEARSSL_DIR)/inc -MMD -MP
+	-Isrc -I$(HOST_DIR)/gen -Itests/host -I$(BEARSSL_DIR)/inc -MMD -MP \
+	$(EXTRA_CFLAGS)
 HOST_BEARSSL_CFLAGS = -O2 -g -W -Wall $(HOST_SAN) \
-	-I$(BEARSSL_DIR)/inc -I$(BEARSSL_DIR)/src
+	-I$(BEARSSL_DIR)/inc -I$(BEARSSL_DIR)/src $(EXTRA_CFLAGS)
 
 HOST_BASE_SOURCES := $(sort $(shell find src/core src/transport -name '*.c')) \
 	src/usb/desc.c $(sort $(wildcard tests/host/mock_*.c))
@@ -217,12 +238,20 @@ $(HOST_VERSION_FILE):
 	@mkdir -p $(dir $@)
 	@echo '#define VERSION "host-test"' > $@
 
-$(HOST_DIR)/$(BEARSSL_DIR)/%.o: $(BEARSSL_DIR)/%.c Makefile
+# A change of EXTRA_CFLAGS rebuilds the host objects too
+HOST_FLAGS_FILE = $(HOST_DIR)/.extra-flags
+
+$(HOST_FLAGS_FILE): FLAGS_TEXT = $(EXTRA_CFLAGS)
+$(HOST_FLAGS_FILE): FORCE
+	@mkdir -p $(dir $@)
+	@$(keep-flags)
+
+$(HOST_DIR)/$(BEARSSL_DIR)/%.o: $(BEARSSL_DIR)/%.c Makefile $(HOST_FLAGS_FILE)
 	@mkdir -p $(dir $@)
 	@echo "  HOSTCC  $<"
 	$(Q)$(HOSTCC) -c $(HOST_BEARSSL_CFLAGS) $< -o $@
 
-$(HOST_DIR)/%.o: %.c Makefile | $(HOST_VERSION_FILE)
+$(HOST_DIR)/%.o: %.c Makefile $(HOST_FLAGS_FILE) | $(HOST_VERSION_FILE)
 	@mkdir -p $(dir $@)
 	@echo "  HOSTCC  $<"
 	$(Q)$(HOSTCC) -c $(HOST_CFLAGS) $< -o $@
@@ -250,12 +279,34 @@ test: $(HOST_TESTS)
 
 .PRECIOUS: $(HOST_DIR)/%.o $(HOST_DIR)/tests/host/test_%.o
 
+######################################
+# tests of the host tools (optional)
+######################################
+# Every tools/*/test_*.py is run with Python, in its own directory. They
+# are unit tests of the scripts and talk to no device. "make test" does
+# not depend on this, and without Python it is skipped.
+PYTHON ?= python3
+TOOL_TESTS := $(sort $(wildcard tools/*/test_*.py))
+
+test-tools:
+	@if ! command -v $(PYTHON) > /dev/null 2>&1; then \
+		echo "tool tests: skipped, no $(PYTHON)"; exit 0; \
+	fi; \
+	fail=0; for t in $(TOOL_TESTS); do \
+		echo "  PYTHON  $$t"; \
+		if (cd $$(dirname $$t) && PYTHONDONTWRITEBYTECODE=1 \
+				$(PYTHON) $$(basename $$t)); then :; \
+		else fail=1; echo "FAILED: $$t"; fi; \
+	done; \
+	if [ $$fail -ne 0 ]; then echo "tool tests: FAILED"; exit 1; fi; \
+	echo "tool tests: all passed ($(words $(TOOL_TESTS)) programs)"
+
 clean:
 	rm -rf $(BUILD_DIR)
 
 FORCE:
 
-.PHONY: all test clean print-version FORCE
+.PHONY: all test test-tools clean print-version FORCE
 
 -include $(OBJECTS:%.o=%.d)
 -include $(HOST_BASE_OBJECTS:%.o=%.d) $(HOST_APP_OBJECTS:%.o=%.d)

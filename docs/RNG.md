@@ -46,10 +46,25 @@ On every call of `rng_bytes()` the state is reseeded with: 64 samples of
 the temperature sensor, 4 captures of the 32 kHz period, the time of the
 call as above, and whatever `rng_event()` collected since the last call.
 
-`rng_event()` is a hook for timing nobody outside can know exactly: button
-edges and USB packets. **No code calls it yet** (the button and USB code
-belong to other parts of the firmware). Until then, the time of the call
-is the only trace of user and host timing that goes in.
+`rng_event()` is a hook for timing nobody outside can know exactly. Two
+places call it, both in interrupt context:
+
+- the button scan (`btn_scan()` in `src/board/button.c`), on every
+  debounced edge of KEY1 and KEY2, press and release, with the count of
+  the 32 kHz oscillator;
+- the USB interrupt (`src/usb/dev.c`), for every packet it queues on the
+  FIDO and CCID endpoints, with the count of the display timer, which
+  runs at 60 MHz and starts over 4000 times a second.
+
+Each call rotates one of four 32-bit words and XORs the value and
+`millis()` into it; the next `rng_bytes()` feeds the 16 bytes to the
+generator. They count as **worth nothing** like the other untested
+inputs: a press is only seen at one of the 50 scans per second, so it
+carries a few bits at best; and the packets of a host arrive in its 1 ms
+frames, so their place in the 250 us of a display tick depends on the
+drift between two crystals, which someone who watches the bus can follow
+closely. They cost a few instructions and make the output depend on the
+history of the session.
 
 Why these, and what speaks against them:
 
@@ -200,6 +215,9 @@ the source, and adjust the cut-offs in `src/core/drbg.h`.
 ## 7. Not verified, not covered
 
 - Every entropy figure above (section 2).
+- That the two counters handed to `rng_event()` behave as assumed: the
+  32 kHz count is taken from the RTC register, which is read while it may
+  be changing, and the timer count is read inside the USB interrupt.
 - The register sequences for the temperature sensor and the capture
   counter, written from the WCH headers and library source.
 - Whether taking ADC samples disturbs anything else (the ADC settings are

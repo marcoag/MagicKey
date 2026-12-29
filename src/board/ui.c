@@ -330,6 +330,11 @@ void ui_show_code(const char *digits, uint8_t seconds_left, uint8_t period)
 	set_screen(is_code(digits) ? SCR_CODE : SCR_TEXT, digits);
 }
 
+bool ui_code_shown(void)
+{
+	return screen == SCR_CODE;
+}
+
 void ui_idle(void)
 {
 	/* Already idle: leave the answer of the last ui_confirm() standing */

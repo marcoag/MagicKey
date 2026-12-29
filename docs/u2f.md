@@ -256,8 +256,8 @@ make test HOSTCC="cc -DU2F_SHARED_ATTESTATION=0 -DU2F_KEEPALIVE=0" BUILD_DIR=bui
   responses are built in the buffer of the transport. Below that, a
   signature takes about 2.3K (`br_ecdsa_i31_sign_asn1` 160,
   `br_ecdsa_i31_sign_raw` 1072, `p256_mulgen` 624 and the field
-  arithmetic), and `wipe_stack()` of the core always clears 3072 bytes.
-  Worst case from the entry of the hook: about 3.5K, and 3.9K for the
+  arithmetic), and `wipe_stack()` of the core always clears 4096 bytes.
+  Worst case from the entry of the hook: about 4.5K, and 4.9K for the
   first registration with `U2F_SHARED_ATTESTATION=0` (making the
   certificate). Frame sizes are from `-fstack-usage` of the cross
   compiler; the sum is an estimate.

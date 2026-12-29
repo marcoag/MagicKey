@@ -125,11 +125,13 @@ computed on the card.
 
 **Why no RSA 3072 or 4096.** They would fit: BearSSL sizes its
 temporaries for 4096 bits anyway. But one private key operation cannot be
-interrupted, and the host waits at most 2.9 s (the block waiting time of
-the ATR) between two signs of life. RSA 2048 is estimated at 1.4 to 2.5 s
-on this chip (see [Time](#time)); 3072 bits take about 3.4 times as long
-and 4096 bits about 8 times. Generating such keys on the badge would take
-tens of minutes.
+interrupted, and none has been timed on the chip. RSA 2048 is estimated
+at 1.4 to 2.5 s (see [Time](#time)); 3072 bits take about 3.4 times as
+long and 4096 bits about 8 times, 11 to 20 s of a badge that shows a mark
+and answers nothing, with the 22.9 s the host is asked to wait not far
+above an estimate that may well be off by half. Generating such keys on
+the badge would take tens of minutes. They stay refused until RSA 2048
+has been measured.
 
 **Why no Ed25519.** BearSSL does not have it. X25519 is offered for the
 decryption slot because a key with an RSA or P-256 primary key and a
@@ -275,8 +277,8 @@ warning at the top).
 
 ## RAM and stack
 
-Static RAM: **8 bytes** (which PINs are verified, the chosen certificate,
-the time of the last time extension). Everything else is on the stack or
+Static RAM: **2 bytes** (which PINs are verified, the chosen
+certificate). Everything else is on the stack or
 in the response buffer of the dispatcher, which the key functions use as
 scratch space (up to 1024 bytes of it) and wipe afterwards.
 
@@ -310,9 +312,11 @@ The frames of BearSSL that matter: `br_rsa_i31_private` 2336,
 multiplication 1296 and X25519 880 in total.
 
 After every operation with a private key the applet overwrites 5120
-bytes of stack below itself. `wipe_stack()` of the core covers 3072,
+bytes of stack below itself. `wipe_stack()` of the core covers 4096,
 which is less than RSA key generation with the random number generator
-below it (4976) and ECDSA with SHA-512 (3168) use.
+below it (4976) uses. The applet keeps a function of its own with a fixed
+frame for it instead of `wipe_stack_bytes(5120)`, whose frame of variable
+size the measurement below could not see.
 
 How to repeat the measurement:
 
@@ -353,7 +357,7 @@ built for 32 bits (`tools/openpgp/bench.c`, 850 key generations):
 
 | Operation | In private key operations | Estimate on the badge |
 |-----------|---------------------------|-----------------------|
-| RSA 2048 signature, decryption | 1 | 1.4 to 2.5 s, plus up to 1 s of waiting, see below |
+| RSA 2048 signature, decryption | 1 | 1.4 to 2.5 s |
 | RSA 2048 key generation, average | 60 to 75 | 1.5 to 3 minutes |
 | RSA 2048 key generation, 1 in 10 takes longer than | 115 to 145 | 3 to 6 minutes |
 | RSA 2048 key generation, longest of 850 | 352 | 8 to 15 minutes |
@@ -365,8 +369,9 @@ built for 32 bits (`tools/openpgp/bench.c`, 850 key generations):
 Key generation is a search for two primes; how long it takes is luck,
 and no upper limit can be given.
 
-**Keeping the host waiting.** The transport sends a time extension at
-most once a second, and the host gives up 2.9 s after the last one.
+**Keeping the host waiting.** `ccid_keepalive()` sends a time extension
+at most once a second, and the host gives up one block waiting time,
+11.4 s, after the last one (`docs/transport.md`).
 
 - While the badge waits for the button, `ccid_keepalive()` runs as the
   idle callback.
@@ -376,12 +381,11 @@ most once a second, and the host gives up 2.9 s after the last one.
   also moves the "working" mark on the display (`ui_busy()`), under the
   text `KEYGEN`. The longest stretch without such a call is one
   primality test, about half a private key operation.
-- A private key operation cannot be interrupted. So that it has the
-  whole 2.9 s, the applet first waits until the next time extension may
-  be sent (up to 1 s, on average half of that after a touch) and sends
-  it right before the computation. This costs time on every RSA
-  signature and decryption and is the price for not depending on when
-  the button was pressed.
+- A private key operation cannot be interrupted. Right before it the
+  applet calls `ccid_extend(2)`: one time extension is sent at once,
+  whenever the last one went out, and asks for two waiting times, 22.9 s.
+  That is nine times the upper estimate, and the applet does not wait for
+  anything before it computes.
 
 ## Trying it with GnuPG
 
@@ -538,11 +542,13 @@ again, and a bound that keeps a read inside the command buffer.
 
 In the order of how likely it is to need work on a real badge:
 
-1. **The speed of RSA.** If a private key operation takes longer than
-   the 2.9 s the host waits, every RSA signature and decryption fails
-   with a timeout on the host, and nothing in this directory can fix
-   that. P-256 and X25519 have a wide margin. See
-   [Notes for the platform](#notes-for-the-platform) for the remedy.
+1. **The speed of RSA, and what hosts make of the time extension.** A
+   private key operation has the 22.9 s that `ccid_extend(2)` asks for,
+   if the host honours the multiplier and takes the waiting time from the
+   ATR; the CCID driver of pcsc-lite does both, other hosts have not been
+   looked at. A host that ignores both and waits a few seconds of its own
+   fails every RSA signature and decryption with a timeout if the chip is
+   at the slow end of the estimate. P-256 and X25519 have a wide margin.
 2. **GnuPG itself.** The command sequences in the tests are written
    from the specification and from knowledge of GnuPG's source, not
    recorded from a real session. Points where GnuPG may expect something
@@ -565,25 +571,18 @@ In the order of how likely it is to need work on a real badge:
 
 ## Notes for the platform
 
-Found while writing the applet; nothing outside `src/apps/openpgp` was
-changed.
+Found while writing the applet. Points 1, 2 and 5 have been taken up
+since; they are kept for the record.
 
 1. **Waiting time for computations that cannot be interrupted**
-   (`src/transport/ccid.c`). The ATR announces BWI 5 (2.9 s) and
-   `ccid_keepalive()` always asks for one waiting time, at most once a
-   second, first after one second. An RSA 2048 operation is estimated at
-   half to nearly all of 2.9 s. Proposals, either or both: announce a
-   larger BWI in the ATR (byte `0x55` of `ccid_atr`: `0x75` gives 11.6 s;
-   the check byte changes with it), or give the applets
-   `void ccid_extend(uint8_t multiplier)` that sends a time extension at
-   once with `bWTXM = multiplier` (byte 8 of the message, now always 1).
-   With either, `openpgp_keepalive_now()` and its wait of up to a second
-   can go, and RSA 3072 becomes possible.
-2. **`wipe_stack()`** (`src/core/wipe.c`) overwrites 3072 bytes. The
-   paths below BearSSL that go through HMAC with SHA-384 or SHA-512, or
-   through `rng_bytes()` (4976 bytes below RSA key generation), are
-   deeper. The applet has a wipe of 5120 bytes of its own. Proposal:
-   `void wipe_stack_bytes(size_t n)`, or raise the constant.
+   (`src/transport/ccid.c`). Done, both ways: the ATR announces BWI 7
+   (11.4 s) instead of 5 (2.9 s), and `ccid_extend()` sends a time
+   extension at once with a multiplier. The wait of up to a second before
+   every RSA operation is gone.
+2. **`wipe_stack()`** (`src/core/wipe.c`) overwrote 3072 bytes. It is
+   4096 now, and there is `wipe_stack_bytes(size_t n)`. The paths below
+   RSA key generation through `rng_bytes()` (4976 bytes) are still
+   deeper, so the applet keeps its wipe of 5120 bytes.
 3. **A PIN object does not know the length of its PIN**
    (`src/core/pin.c`). Protocols that send two PINs in a row without a
    separator (OpenPGP, and PIV pads instead) need it. Proposal: keep the
@@ -596,11 +595,10 @@ changed.
    wanted (cards announce it most often), the place for such a function
    is the core, next to the BearSSL adapter, with access to
    `third_party/bearssl/src/inner.h`.
-5. **The command buffer keeps secrets** (`src/transport/ccid.c`). After
+5. **The command buffer kept secrets** (`src/transport/ccid.c`): after
    VERIFY, CHANGE REFERENCE DATA or a key import, the PIN or the private
-   key is still in the message buffer of the transport until the next
-   command overwrites it. The applet gets the data as `const` and does
-   not write there. Proposal: the dispatcher wipes the buffer after
-   `process()` has returned.
+   key stayed in the message buffer of the transport until the next
+   command overwrote it. The dispatcher now wipes the command after
+   `process()` has returned, and the response once it has been fetched.
 6. `docs/ARCHITECTURE.md`, section 5, plans "at least 8K of stack" for
    BearSSL. That holds: this applet needs about 7K.

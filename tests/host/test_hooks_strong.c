@@ -11,6 +11,8 @@
 
 static int fido2_inits, fido2_ticks, oath_ticks;
 static int otp_slot;
+static int show_nexts;
+static bool show_is_active;
 static int selects, deselects;
 
 void fido2_init(void)
@@ -31,6 +33,17 @@ void oath_tick(void)
 void otp_button_event(uint8_t slot)
 {
 	otp_slot = slot;
+}
+
+bool oath_show_next(void)
+{
+	show_nexts++;
+	return true;
+}
+
+bool oath_show_active(void)
+{
+	return show_is_active;
 }
 
 uint16_t ctap2_handle_cbor(const uint8_t *req, uint16_t req_len,
@@ -94,6 +107,18 @@ TEST(strong_hooks_replace_defaults)
 	otp_slot = 0;
 	otp_button_event(2);
 	CHECK_EQ(otp_slot, 2);
+}
+
+TEST(codes_on_the_display_come_from_the_oath_feature)
+{
+	show_nexts = 0;
+	show_is_active = false;
+	CHECK(!app_show_active());
+	show_is_active = true;
+	CHECK(app_show_active());
+	app_show_next();
+	app_show_next();
+	CHECK_EQ(show_nexts, 2);
 }
 
 TEST(capabilities_follow_the_hooks)

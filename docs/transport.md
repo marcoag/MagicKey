@@ -2,7 +2,7 @@
 
 How the three transports in `src/transport` behave, beyond what
 `ARCHITECTURE.md` section 7 says. Where the two differ, the differences are
-listed at the end; they are meant to be folded into `ARCHITECTURE.md`.
+listed at the end.
 
 ## CTAPHID (`ctaphid.c`)
 
@@ -63,6 +63,21 @@ A hook that never calls `ctaphid_keepalive()` cannot be cancelled and
 makes the host wait without a sign of life; its channel partners get
 their `CHANNEL_BUSY` only afterwards.
 
+**KEEPALIVE and U2F.** `ctaphid_keepalive()` sends a KEEPALIVE whatever
+the command of the request is. For a MSG (U2F) that is only safe while
+`CTAPHID_CAP_CBOR` is announced: KEEPALIVE is a CTAP2 message, and a host
+that was told the device speaks U2F only may take it for an unknown answer
+and drop the device (Chromium does; `docs/u2f.md`, section 3, has the
+hosts that were looked at). The transport does not check this. A hook
+that handles MSG looks at `ctaphid_capabilities` before it calls
+`ctaphid_keepalive()` or passes it to `ui_confirm()`, as the U2F feature
+does, and without the flag answers within the 3 s such a host waits.
+
+The request buffer is overwritten with zeros when the hook of a MSG or
+CBOR has returned, before the answer is sent: `req` is only valid during
+the call. (A PIN never crosses this interface in the clear, but its
+ciphertext and the handles of credentials do.)
+
 Sending waits for the host to fetch each report, up to
 `CTAPHID_SEND_TIMEOUT_MS` (500 ms) per report; then the rest of the
 message is dropped. Nothing is sent while the device is not configured.
@@ -77,7 +92,7 @@ message is dropped. Nothing is sent while the device is not configured.
 | IccPowerOff (0x63) | SlotStatus |
 | GetSlotStatus (0x65) | SlotStatus: card present; active after IccPowerOn, inactive before it and after IccPowerOff |
 | XfrBlock (0x6F) | DataBlock with the response APDU. `wLevelParameter` must be 0 (the whole APDU in one message), otherwise error 8. Fails with `ICC_MUTE` (0xFE) while the card is off. |
-| GetParameters (0x6C), ResetParameters (0x6D) | Parameters, T=1: `11 10 00 55 00 FE 00` |
+| GetParameters (0x6C), ResetParameters (0x6D) | Parameters, T=1: `11 10 00 75 00 FE 00` |
 | SetParameters (0x61) | For T=1 with 7 bytes: accepted, answered with the parameters above (they are not changed). T=0: error 7. |
 | Abort (0x72) | SlotStatus, see below |
 | anything else | the matching answer type (Escape 0x83, DataRateAndClockFrequency 0x84, DataBlock for Secure, else SlotStatus) with command status "failed" and error 0, command not supported |
@@ -98,27 +113,54 @@ the host, a message whose length is a multiple of 64 is always followed
 by an empty packet. The largest message is `USB_CCID_MAX_MESSAGE` (2067)
 bytes from the host and 2060 to it.
 
-**ATR.** `3B 87 81 31 FE 55 80 31 C1 73 C0 01 C0 9E`
+**ATR.** `3B 87 81 31 FE 75 80 31 C1 73 C0 01 C0 BE`
 
 | Bytes | Meaning |
 |-------|---------|
 | `3B` | direct convention |
 | `87` | TD1 follows, 7 historical bytes |
 | `81` `31` | TD1, TD2: protocol T=1, TA3 and TB3 follow |
-| `FE` `55` | IFSC 254, BWI 5, CWI 5 |
+| `FE` `75` | IFSC 254, BWI 7, CWI 5 |
 | `80` | historical bytes in compact TLV |
 | `31 C1` | card service data: selection by full and partial DF name, no MF |
 | `73 C0 01 C0` | card capabilities: selection by full and partial DF name; command chaining, extended Lc and Le, no logical channels |
-| `9E` | check byte |
+| `BE` | check byte: the XOR of all bytes after the first is 0 |
 
-The interface bytes follow what Gnuk and Pico Keys announce for T=1; the
+IFSC and CWI follow what Gnuk and Pico Keys announce for T=1; the
 historical bytes describe the dispatcher. The ATR stands for no
 particular card; hosts find the applets by SELECT.
 
-**Time extension.** While `process()` of an applet runs, `ccid_keepalive()`
-sends a DataBlock with command status "time extension" and multiplier 1,
-at most every `CCID_WTX_MS` (1 s), first after 1 s. With BWI 5 and the
-4 MHz clock of the descriptor the block waiting time is 2.9 s.
+BWI sets the block waiting time, the longest a host waits for an answer
+or the next sign of life: 11 etu + 2^BWI x 960 x 372 / f, which with the
+4 MHz clock of the descriptor is 11.4 s for BWI 7. (Gnuk and Pico Keys
+announce BWI 5, 2.9 s. That is less than twice the estimate for one RSA
+2048 private key operation on this chip, 1.4 to 3 s, during which nothing
+can be sent.) Whether a host takes its timeout from the ATR at all is its
+business; the CCID driver of pcsc-lite does.
+
+**Time extension.** A DataBlock with command status "time extension" and
+a multiplier in `bError` asks the host to wait that many block waiting
+times from now. While `process()` of an applet runs there are two ways to
+send one:
+
+```c
+void ccid_keepalive(void);
+void ccid_extend(uint8_t multiplier);
+```
+
+- `ccid_keepalive()` sends multiplier 1 at most every `CCID_WTX_MS`
+  (1 s), first 1 s after the command arrived, and leaves the request out
+  if the host has not fetched the packet before it. To be called as often
+  as is convenient; it also looks for an abort and calls `ui_busy()`.
+- `ccid_extend(multiplier)` sends one request at once, whenever the last
+  one went out, and starts the second of `ccid_keepalive()` anew. 0 counts
+  as 1. It waits up to `CCID_SEND_TIMEOUT_MS` for the host to fetch the
+  packet before it, calls `ui_busy()` and does not look for an abort. It
+  is for the moment right before a computation that cannot call anything
+  for a long time: the RSA private key operations of the OpenPGP and PIV
+  applets call `ccid_extend(2)`, which gives them 22.9 s.
+
+Both do nothing outside `process()`.
 
 **Abort.** After the control request ABORT every message fails with
 `CMD_ABORTED` (0xFF) until the message Abort with the same sequence
@@ -170,8 +212,8 @@ In this order:
 
 1. the applet whose registered AID is equal to it or a leading part of it
    (`ccid_applet_find()`), otherwise
-2. the first applet, in the order oath, openpgp, piv, whose registered AID
-   begins with it (selection by partial name).
+2. the first applet, in the order oath, openpgp, piv, otp, whose
+   registered AID begins with it (selection by partial name).
 
 With P2 bits 1-0 = `10` (next occurrence) the search of rule 2 continues
 behind the applet that is selected. The other bits of P2 are left to the
@@ -192,6 +234,26 @@ received behind them. `cmd->data` points into this buffer. The response
 buffer (2048 bytes) is only written by the applet; header and status word
 are added while sending.
 
+Both are overwritten with zeros as soon as their content is no longer
+needed, because commands carry PINs and imported private keys and
+responses carry what was decrypted:
+
+- the message buffer after every command APDU, whatever became of it
+  (handled by an applet, refused, malformed), before the answer is sent.
+  While a chain is being collected its data so far stays and only the
+  rest goes; with the last command of the chain, or when the chain is
+  given up, all of it goes;
+- the response buffer after the answer has been sent, unless a part of
+  the response still waits for GET RESPONSE; then after its last part, or
+  when another command gives it up;
+- both at power on, power off, a bus reset and a new configuration; and a
+  message that is half received when the transfer ends early or the host
+  aborts.
+
+So `cmd->data` and `resp` are valid during `process()` only. Messages
+other than XfrBlock are not overwritten; they hold no data of interest. A
+message that is refused for being too long is never stored.
+
 ## Keyboard (`kbd.c`)
 
 `kbd_type()` maps printable ASCII, `'\n'` and `'\t'` to the keys of a US
@@ -205,7 +267,8 @@ neighbour). After the last key everything is released, and the call
 returns when the host has fetched that report.
 
 ```c
-void kbd_send_keys(const uint8_t *usage, const uint8_t *mods, size_t n);
+bool kbd_type(const char *ascii);
+bool kbd_send_keys(const uint8_t *usage, const uint8_t *mods, size_t n);
 ```
 
 The same for raw key codes (usage page 0x07) with modifier bits
@@ -217,6 +280,12 @@ Each report waits up to `KBD_REPORT_TIMEOUT_MS` (500 ms) for the host;
 then the rest is not typed. If that happens while a key is down,
 `kbd_task()` sends the release as soon as the host takes a report again.
 Nothing is typed while the device is not configured.
+
+Both functions return true only if the host has fetched every report,
+the final release included. False means that typing was given up and the
+host has some leading part of the keys, possibly none or all of them; the
+caller cannot tell how many. Nothing to type (an empty string, only
+characters that are skipped) is true while the device is configured.
 
 ## RAM
 
@@ -261,9 +330,18 @@ Additions and differences to `ARCHITECTURE.md`:
     empty packet described in `usb/usb.h` is optional in that direction.
 12. `kbd_task()` has a job: releasing keys after a timeout.
 13. Sections 1, 5 and 11 and the comments about stubs: the transports are
-    no longer stubs.
+    no longer stubs. (`ARCHITECTURE.md` has been brought up to date in
+    this point.)
 14. Host tests: `mock_usb_set_tx_busy_after(n)` lets n more packets
     through and then behaves like `mock_usb_set_tx_busy(true)`.
     `test_hooks_default.c` and `test_hooks_strong.c` expect the WINK
     flag; the test of the draining stubs in the former now expects the
     answer to an unknown CCID message.
+15. A fourth applet, `applet_otp`, last in the order of selection.
+16. `ccid_extend()`, and a block waiting time of 11.4 s instead of the
+    2.9 s that "every 100 ms or more often" in section 3 was written for.
+17. The buffers of CCID and the request buffer of CTAPHID are overwritten
+    after use: what a hook or an applet is handed is valid during the
+    call only.
+18. `kbd_type()` and `kbd_send_keys()` return whether everything was
+    sent.

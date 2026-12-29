@@ -21,24 +21,30 @@
 
 /*
  * Both buttons held together open the menu (board/menu.c). Otherwise, a
- * long press on the idle screen: OTP slot 1 on KEY1, slot 2 on KEY2.
+ * long press on the idle screen: OTP slot 1 on KEY1, slot 2 on KEY2. A
+ * short press of KEY2 on the idle screen shows the next code of the OATH
+ * feature, and the one after it while a code is up.
  */
 static void buttons_task(void)
 {
-	bool long1, long2;
+	bool long1, long2, press2;
 
 	if (menu_task())
 		return;
 
 	long1 = btn_take_long(KEY1);
 	long2 = btn_take_long(KEY2);
+	press2 = btn_take_press(KEY2);
 
-	/* Short presses have no function on their own yet */
+	/* The other events have no function on their own */
 	(void)btn_take_down(KEY1);
 	(void)btn_take_down(KEY2);
 	(void)btn_take_press(KEY1);
-	(void)btn_take_press(KEY2);
 
+	if (press2 && (ui_is_idle() || app_show_active())) {
+		app_show_next();
+		return;
+	}
 	if (!ui_is_idle())
 		return;
 	if (long1)
