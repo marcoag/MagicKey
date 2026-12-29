@@ -110,11 +110,13 @@ static const uint8_t t1_parameters[T1_PARAMETERS_SIZE] = {
 extern const applet_t applet_oath __attribute__((weak));
 extern const applet_t applet_openpgp __attribute__((weak));
 extern const applet_t applet_piv __attribute__((weak));
+extern const applet_t applet_otp __attribute__((weak));
 
 static const applet_t *const applets[] = {
 	&applet_oath,
 	&applet_openpgp,
 	&applet_piv,
+	&applet_otp,
 };
 
 #define APPLET_SLOTS ((int)(sizeof(applets) / sizeof(applets[0])))

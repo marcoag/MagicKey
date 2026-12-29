@@ -99,6 +99,7 @@ typedef struct {
 extern const applet_t applet_oath;
 extern const applet_t applet_openpgp;
 extern const applet_t applet_piv;
+extern const applet_t applet_otp;
 
 void ccid_init(void);
 
