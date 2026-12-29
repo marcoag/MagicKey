@@ -234,6 +234,26 @@ program that `make test` runs) and writes one frame of every screen to
 pillow`) it also writes `assets/logo.png`, `words.png`, `boot.gif`,
 `confirm.gif` and `screens.png`. Neither the build nor the tests need Python.
 
+```sh
+tools/usage-shots.sh
+```
+
+writes the pictures of the section "Using it" of the
+[README](../README.md#using-it) to `assets/usage/`; it needs Pillow. The
+same test program plays one scene for every step shown there (`TEST(usage)`:
+a question that scrolls by and is answered with KEY1, a text, a code with
+its bar, the menu and its three actions up to the point where the badge
+restarts, powers off or leaves for the boot loader). The UI code draws
+them; only the texts are written out in the test, next to a note of the
+place in the feature that shows each, because the features themselves do
+not run in this program. `tools/usage.py` lists which scene, or which
+frame of it, becomes which file: stills as PNG, everything that moves as a
+GIF that loops, with 80 ms per picture (two columns of a scrolling text;
+the display itself moves one column every 40 ms). All are drawn alike, 6
+pixels per LED with a palette of four colours, and come out the same
+on every run. After a change to a text, a screen or a timing: run the
+script, look at the pictures and commit them.
+
 ## Host tests of the real UI
 
 `tests/host/ui_host.h` compiles the board sources of the UI (framebuffer,
@@ -245,7 +265,8 @@ public UI names are renamed with a prefix so that both can be linked. See
 
 ## Not yet seen on a badge
 
-Everything here has run on the host only. To check on hardware: the look
+On one badge the firmware has booted and shown its screens; nothing here
+has been checked there beyond that. To check on hardware: the look
 and the speed of the animation and the scrolling, the two brightness
 levels in use (0 for idle, 1 otherwise), which side KEY1 is on, the feel of
 the debouncing, power-off and wake-up, and above all the jump into the
