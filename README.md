@@ -39,9 +39,9 @@ missing. Nothing has been tested on a real badge yet.
 | USB composite device (FIDO HID, keyboard, CCID) | descriptors and packet layer written, not yet tested on hardware |
 | Random number generator | **insecure placeholder** (predictable), must be replaced |
 | Store for keys and settings | placeholder that keeps records in RAM, lost at reset |
-| CTAPHID transport | stub |
-| CCID transport and APDU dispatcher | stub |
-| Keyboard typing | stub |
+| CTAPHID transport | written, host-tested, not yet tested on hardware |
+| CCID transport and APDU dispatcher | written, host-tested, not yet tested on hardware |
+| Keyboard typing | written, host-tested, not yet tested on hardware |
 | FIDO U2F | not yet implemented |
 | FIDO2 | not yet implemented |
 | OTP (typed) | not yet implemented |

@@ -7,6 +7,7 @@
 
 #include "core/time.h"
 #include "core/ui.h"
+#include "core/ui_ext.h"
 #include "transport/ctaphid.h"
 #include "usb/usb.h"
 
@@ -449,6 +450,7 @@ void ctaphid_keepalive_upneeded(void)
 void ctaphid_keepalive_processing(void)
 {
 	ctaphid_keepalive(CTAPHID_STATUS_PROCESSING);
+	ui_busy();
 }
 
 bool ctaphid_cancelled(void)

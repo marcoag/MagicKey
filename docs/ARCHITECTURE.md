@@ -866,3 +866,13 @@ make clean
 
 Nothing has run on a badge yet. The display and button code is taken from
 the Badge Magic firmware with small changes; the USB device code is new.
+
+## Later additions
+
+The sections above describe the platform as first laid out. Where the modules
+were filled in, their own documents take precedence:
+
+- `docs/core.md`: store, counter, random numbers, `fidokey`, `pin`
+- `docs/RNG.md`: entropy sources and their limits
+- `docs/transport.md`: CTAPHID, CCID and keyboard behaviour
+- `docs/ui.md`: screens, boot animation, menu, `core/ui_ext.h`

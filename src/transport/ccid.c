@@ -7,6 +7,7 @@
 
 #include "core/time.h"
 #include "core/ui.h"
+#include "core/ui_ext.h"
 #include "transport/ccid.h"
 #include "usb/usb.h"
 
@@ -737,6 +738,7 @@ void ccid_task(void)
 
 void ccid_keepalive(void)
 {
+	ui_busy(); /* no effect while a confirmation is shown */
 	uint8_t msg[CCID_HEADER] = {
 		RDR_DATA_BLOCK, 0, 0, 0, 0, 0, run.seq,
 		CMD_TIME_EXTENSION | ICC_ACTIVE,
