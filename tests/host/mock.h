@@ -48,6 +48,8 @@ const char *mock_ui_text(void); /* text shown by ui_show(), or "" */
  */
 void mock_usb_set_configured(bool configured);
 void mock_usb_set_tx_busy(bool busy); /* all writes fail while true */
+/* The next n writes succeed; after them all fail, as with busy set. */
+void mock_usb_set_tx_busy_after(int n);
 
 void mock_usb_host_fido_send(const uint8_t report[USB_PACKET_SIZE]);
 bool mock_usb_host_fido_recv(uint8_t report[USB_PACKET_SIZE]);

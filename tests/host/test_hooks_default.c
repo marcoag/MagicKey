@@ -32,7 +32,7 @@ TEST(ctap2_default_is_invalid_command)
 TEST(capabilities_without_features)
 {
 	ctaphid_init();
-	CHECK_EQ(ctaphid_capabilities, CTAPHID_CAP_NMSG);
+	CHECK_EQ(ctaphid_capabilities, CTAPHID_CAP_WINK | CTAPHID_CAP_NMSG);
 	CHECK(!ctaphid_cancelled());
 }
 
@@ -53,8 +53,8 @@ TEST(optional_hooks_are_skipped)
 	otp_button_event(2);
 }
 
-/* The stubs drop what the host sends and send nothing */
-TEST(transport_stubs_drain)
+/* Nothing the host sends is left in the queues */
+TEST(transports_drain_the_queues)
 {
 	uint8_t pkt[USB_PACKET_SIZE] = { 0 };
 
@@ -68,8 +68,13 @@ TEST(transport_stubs_drain)
 	kbd_task();
 	CHECK(!usb_fido_read(pkt));
 	CHECK_EQ(usb_ccid_read(pkt), -1);
+	/* A stray continuation packet gets no answer */
 	CHECK(!mock_usb_host_fido_recv(pkt));
-	CHECK_EQ(mock_usb_host_ccid_recv(pkt), -1);
+	/* An unknown CCID message is answered as not supported */
+	CHECK_EQ(mock_usb_host_ccid_recv(pkt), 10);
+	CHECK_EQ(pkt[0], 0x81);
+	CHECK_EQ(pkt[7], 0x41);
+	CHECK_EQ(pkt[8], 0x00);
 
 	CHECK(kbd_ready());
 	mock_usb_set_configured(false);

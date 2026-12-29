@@ -99,7 +99,8 @@ TEST(strong_hooks_replace_defaults)
 TEST(capabilities_follow_the_hooks)
 {
 	ctaphid_init();
-	CHECK_EQ(ctaphid_capabilities, CTAPHID_CAP_CBOR | CTAPHID_CAP_NMSG);
+	CHECK_EQ(ctaphid_capabilities,
+			CTAPHID_CAP_WINK | CTAPHID_CAP_CBOR | CTAPHID_CAP_NMSG);
 }
 
 TEST(linked_applet_is_found)

@@ -24,6 +24,7 @@ static struct queue kbd_from_dev;
 
 static bool configured = true;
 static bool tx_busy;
+static int tx_budget = -1; /* writes left before busy, -1: no limit */
 static uint8_t kbd_leds;
 static bool abort_pending;
 static uint8_t abort_slot, abort_seq;
@@ -66,6 +67,7 @@ void mock_usb_reset(void)
 	memset(&kbd_from_dev, 0, sizeof(kbd_from_dev));
 	configured = true;
 	tx_busy = false;
+	tx_budget = -1;
 	kbd_leds = 0;
 	abort_pending = false;
 }
@@ -80,9 +82,20 @@ void mock_usb_set_tx_busy(bool busy)
 	tx_busy = busy;
 }
 
+void mock_usb_set_tx_busy_after(int n)
+{
+	tx_budget = n;
+	tx_busy = n == 0;
+}
+
+/* Asked before every write; counts the ones that will be taken. */
 static bool can_send(void)
 {
-	return configured && !tx_busy;
+	if (!configured || tx_busy)
+		return false;
+	if (tx_budget > 0 && --tx_budget == 0)
+		tx_busy = true;
+	return true;
 }
 
 /* Device side: usb/usb.h */

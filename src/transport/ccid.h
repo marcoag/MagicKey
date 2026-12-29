@@ -10,20 +10,19 @@
  * CCID: the smart card transport, and the ISO 7816-4 dispatcher that
  * routes APDUs to the applets.
  *
- * STATUS: stub. ccid_task() drops the packets it receives and
- * ccid_keepalive() does nothing. Finding the linked applets
- * (ccid_applet_count(), ccid_applet_get(), ccid_applet_find()) works.
+ * ccid.c implements:
+ *  - The CCID messages PC_to_RDR_IccPowerOn, IccPowerOff, GetSlotStatus,
+ *    XfrBlock, GetParameters, SetParameters, ResetParameters and Abort,
+ *    with short and extended APDU level exchange (as announced in
+ *    dwFeatures of the class descriptor), one slot, card always present.
+ *    Other messages are answered as not supported.
+ *  - The dispatcher: SELECT by AID (INS 0xA4, P1 0x04) picks the applet;
+ *    command chaining (CLA bit 0x10) and GET RESPONSE (INS 0xC0, status
+ *    61xx) are handled there, so an applet always sees one complete
+ *    command and may return a response of up to CCID_RESP_MAX bytes
+ *    regardless of Le. Logical channels are refused.
  *
- * The real transport implements in ccid.c:
- *  - CCID messages PC_to_RDR_IccPowerOn, IccPowerOff, GetSlotStatus and
- *    XfrBlock, with short and extended APDU level exchange (as announced
- *    in dwFeatures of the class descriptor), one slot, card always
- *    present.
- *  - The dispatcher: SELECT by AID (INS 0xA4, P1 0x04) picks the applet
- *    whose AID is a prefix of the requested one; command chaining (CLA
- *    bit 0x10) and GET RESPONSE (INS 0xC0, status 61xx) are handled
- *    there, so an applet always sees one complete command and may return
- *    a response of up to CCID_RESP_MAX bytes regardless of Le.
+ * docs/transport.md has the details.
  */
 
 /* Largest command data field, also after joining chained commands */
@@ -39,7 +38,10 @@
 
 /* Status words */
 #define SW_OK 0x9000
+#define SW_BYTES_REMAINING 0x6100 /* low byte: how many, 0 for 256+ */
 #define SW_WRONG_LENGTH 0x6700
+#define SW_LOGICAL_CHANNEL 0x6881
+#define SW_LAST_COMMAND_EXPECTED 0x6883
 #define SW_SECURITY_STATUS 0x6982
 #define SW_CONDITIONS_NOT_SATISFIED 0x6985
 #define SW_WRONG_DATA 0x6a80
@@ -47,6 +49,16 @@
 #define SW_WRONG_P1P2 0x6a86
 #define SW_INS_NOT_SUPPORTED 0x6d00
 #define SW_CLA_NOT_SUPPORTED 0x6e00
+#define SW_UNKNOWN 0x6f00
+
+/* Longest wait for the host to fetch one packet of an answer */
+#define CCID_SEND_TIMEOUT_MS 1000
+/* Shortest time between two time extension requests */
+#define CCID_WTX_MS 1000
+
+/* The answer to reset, see ccid.c */
+#define CCID_ATR_SIZE 14
+extern const uint8_t ccid_atr[CCID_ATR_SIZE];
 
 /* A complete command APDU */
 typedef struct {
@@ -90,14 +102,19 @@ extern const applet_t applet_piv;
 
 void ccid_init(void);
 
-/* Processes received packets. Called on every pass of the main loop. */
+/*
+ * Processes received packets; a command that is complete is handled and
+ * answered before the call returns. Called on every pass of the main
+ * loop.
+ */
 void ccid_task(void);
 
 /*
  * Asks the host for more time for the command in progress (a time
  * extension, sent at most once per second). For use as the idle callback
- * of ui_confirm() and in long computations. Does nothing when no command
- * is in progress.
+ * of ui_confirm() and in long computations. If the host aborts the
+ * command meanwhile, ui_cancel() is called. Does nothing when no command
+ * is in progress, that is outside process() of an applet.
  */
 void ccid_keepalive(void);
 

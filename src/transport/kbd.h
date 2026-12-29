@@ -2,21 +2,36 @@
 #define TRANSPORT_KBD_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /*
  * Keyboard: types text on the host through the boot keyboard interface.
- *
- * STATUS: stub. kbd_ready() tells whether the interface could send;
- * kbd_type() types nothing.
  */
 
-/* Longest time kbd_type() waits for the host to fetch one report */
+/* Modifier bits of a report */
+#define KBD_MOD_LCTRL 0x01
+#define KBD_MOD_LSHIFT 0x02
+#define KBD_MOD_LALT 0x04
+#define KBD_MOD_LGUI 0x08
+#define KBD_MOD_RCTRL 0x10
+#define KBD_MOD_RSHIFT 0x20
+#define KBD_MOD_RALT 0x40
+#define KBD_MOD_RGUI 0x80
+
+/* Key codes (usage page 0x07) of the keys without a character */
+#define KBD_KEY_ENTER 0x28
+#define KBD_KEY_TAB 0x2b
+
+/* Longest time kbd_type() waits for the host to take one report */
 #define KBD_REPORT_TIMEOUT_MS 500
 
 void kbd_init(void);
 
-/* Called on every pass of the main loop. */
+/*
+ * Called on every pass of the main loop. Releases the keys if typing was
+ * given up while one was down.
+ */
 void kbd_task(void);
 
 /* True if the device is configured and no report is waiting to be sent. */
@@ -30,6 +45,14 @@ bool kbd_ready(void);
  * instance because the device is not configured.
  */
 void kbd_type(const char *ascii);
+
+/*
+ * Presses and releases n keys one after the other, independent of any
+ * layout: usage[i] is the key code (usage page 0x07) and mods[i] the
+ * modifier bits held with it. mods may be NULL for none. Blocks and
+ * gives up like kbd_type().
+ */
+void kbd_send_keys(const uint8_t *usage, const uint8_t *mods, size_t n);
 
 /*
  * Hook of the OTP feature. The main loop calls it on a long press of KEY1
